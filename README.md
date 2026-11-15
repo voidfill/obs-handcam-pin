@@ -94,7 +94,9 @@ that folder.
 
 Tip: the output's pixel size changes when you change the shape, which resizes the
 source in your scene. To keep its box fixed, right-click the source in the scene →
-*Transform → Edit Transform* → *Bounding Box Type: Scale to inner bounds*.
+*Transform → Edit Transform*, then under *Bounds* switch the dropdown from
+*Automatic* to *Fit* (OBS 32.1+). On OBS 31–32.0 the same setting is called
+*Bounding Box Type: Scale to inner bounds*.
 
 ### Editor controls
 
