@@ -1,7 +1,7 @@
 # Handcam Tools
 
-An OBS Studio plugin for people who show a handcam: a camera filming your mouse hand
-while you play. It fixes the two things that make handcams look off.
+An OBS Studio plugin for people who show a handcam (or mouse cam): a camera filming your
+mouse hand while you play. It fixes the two things that make handcams look off.
 
 - **[Straighten](#straighten):** film your mousepad from any angle and show it as if the
   camera were right above it. Mount the camera wherever it fits without your monitor
@@ -188,6 +188,33 @@ exposure (*Camera settings* → *Configure Video*), makes the picture smoother a
 late. The fps counter next to *Camera settings* shows what the camera really sends, in
 yellow below 27 and red below 18. Click it for advice, and calibrate again after changing
 the camera.
+
+## FAQ
+
+**How do I fix a handcam that's out of sync with the game?**
+Switch on [Anti-lag](#anti-lag) and press *Calibrate*. Your webcam is late, often by around
+100 ms, so the plugin shows the game and plays its sound that much later in your stream or
+recording. You could do the same by hand, with OBS's *Render Delay* filter on every other
+source and a sync offset on every audio source, but you'd have to guess the delay and
+keep it all in step yourself.
+
+**How do I straighten a handcam filmed from an angle?**
+Add the filter and drag its four corners onto your mousepad, see [Straighten](#straighten).
+This is also called perspective or keystone correction. The output keeps your mousepad's
+real proportions.
+
+**Does it add input lag to my game?**
+No. It only works on the picture and sound OBS records or streams. The game itself is
+never touched or slowed down.
+
+**Which games and cameras does it work with?**
+Any game OBS can capture, from aim trainers like KovaaK's and Aimlabs to Valorant, CS2 or
+Overwatch, and any camera OBS can use as a source.
+
+**Why does my handcam only run at 15 fps?**
+In dim light many webcams lengthen their exposure and send fewer pictures, whatever OBS
+asks for. More light helps, or set the exposure by hand in *Camera settings* →
+*Configure Video*. The editor's fps counter shows what your camera really sends.
 
 ## Editor controls
 
