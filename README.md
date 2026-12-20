@@ -10,7 +10,7 @@ while you play. It fixes the two things that make handcams look off.
   Tools measures how late yours is and delays the game and its sound to match. Only your
   stream and recordings are delayed, never the game you're playing.
 
-![The editor: a mousepad filmed at a steep angle in the live camera view, with a corner handle on each of its corners (left), and the straightened handcam (right)](docs/editor.jpg)
+![The editor: a mousepad filmed at a steep angle in the live camera view, with a corner handle on each of its corners (left), the straightened handcam (right), and the anti-lag controls below](docs/editor.jpg)
 
 You set both up in a small editor with a live view of your camera, in your browser or as
 a dock inside OBS.
