@@ -1,5 +1,5 @@
 /*
- * handcam-pin — records mouse movement while calibrating anti-lag.
+ * handcam-tools — records mouse movement while calibrating anti-lag.
  *
  * The editor page can do this too, but inside an OBS dock it can't lock the
  * pointer (CEF doesn't support it), so strokes that leave the dock would be

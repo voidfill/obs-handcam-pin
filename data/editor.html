@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Handcam Pin</title>
+<title>Handcam Tools</title>
 <style>
   :root {
     --bg: #1e1f24; --panel: #2a2c33; --line: #3a3d46; --text: #e6e7ea; --muted: #9aa0ab;
@@ -85,7 +85,7 @@
   <span class="sep"></span>
   <label>Source <select id="source" disabled><option>— connect first —</option></select></label>
   <button id="refreshBtn" title="Refresh the source list" disabled>↻</button>
-  <button id="addBtn" class="hidden" title="Add a Handcam Pin filter to this source">Add filter</button>
+  <button id="addBtn" class="hidden" title="Add a Handcam Tools filter to this source">Add filter</button>
   <button id="grabBtn" class="primary hidden" disabled title="Take one sharp still of the camera (up to 1920 px)">Grab frame</button>
   <button id="camBtn" disabled title="Open this source's properties in OBS (focus, exposure etc. are under Configure Video)">Camera settings</button>
   <button id="fps" class="hidden"></button>
@@ -146,12 +146,12 @@
 <script>
 "use strict";
 /* ======================================================================
-   Handcam Pin editor. Talks obs-websocket v5 and writes the filter's
+   Handcam Tools editor. Talks obs-websocket v5 and writes the filter's
    settings: eight corners (tl_x ... bl_y), output shape and anti-lag.
    The plugin does the math.
    ====================================================================== */
 
-const FILTER_KIND = "handcam_pin";
+const FILTER_KIND = "handcam_pin"; // the plugin used to be called Handcam Pin
 const LAYER_KIND = "handcam_antilag_layer"; // the plugin's own anti-lag item
 const KEYS = ["tl_x", "tl_y", "tr_x", "tr_y", "br_x", "br_y", "bl_x", "bl_y"];
 const DEFAULTS = [0.1, 0.1, 0.9, 0.1, 0.9, 0.9, 0.1, 0.9];
@@ -159,7 +159,7 @@ const LABELS = ["TL", "TR", "BR", "BL"];
 // The plugin writes a copy of this file into OBS's plugin_config folder with
 // obs-websocket's port and password filled in here ({port, password}).
 // That copy is what the auto-added dock and "Open editor" use.
-const INJECTED = /*HANDCAM_PIN_CONFIG*/null;
+const INJECTED = /*HANDCAM_TOOLS_CONFIG*/null;
 const WS_OFF_MSG = "Can't reach OBS. Turn on its WebSocket server: Tools → WebSocket Server Settings → Enable WebSocket server. The editor connects by itself once it's on.";
 
 const $ = (id) => document.getElementById(id);
@@ -558,7 +558,7 @@ let sourceList = [];        // [{ source, filter|null, multi }]
 let preferred = null;       // { source, filter } to select after the next refresh
 let refreshing = null, refreshAgain = false;
 
-// Rebuild the Source dropdown: inputs that have a Handcam Pin filter first
+// Rebuild the Source dropdown: inputs that have a Handcam Tools filter first
 // (one entry per filter), then other video inputs that could get one.
 function refreshSources(pref) {
   if (pref) preferred = pref;
@@ -583,7 +583,7 @@ function refreshSources(pref) {
 
     const sel = $("source");
     sel.innerHTML = "";
-    const groups = [["With Handcam Pin", entries.filter((e) => e.filter)], ["Other sources — add the filter", entries.filter((e) => !e.filter)]];
+    const groups = [["With Handcam Tools", entries.filter((e) => e.filter)], ["Other sources — add the filter", entries.filter((e) => !e.filter)]];
     for (const [label, list] of groups) {
       if (!list.length) continue;
       const g = document.createElement("optgroup"); g.label = label;
@@ -617,7 +617,7 @@ async function selectEntry(e) {
     showLagBar(); showFps();
     $("rawLabel").textContent = "Raw input"; $("rawLabel").classList.remove("live");
     $("preview").removeAttribute("src");
-    setMsg(e ? `"${e.source}" has no Handcam Pin filter yet — press "Add filter".` : "No video sources in OBS.", true);
+    setMsg(e ? `"${e.source}" has no Handcam Tools filter yet — press "Add filter".` : "No video sources in OBS.", true);
     draw();
     return;
   }
@@ -643,8 +643,8 @@ $("addBtn").onclick = async () => {
   try {
     const { filters } = await obs.call("GetSourceFilterList", { sourceName: e.source });
     const names = new Set(filters.map((f) => f.filterName));
-    let name = "Handcam Pin";
-    for (let n = 2; names.has(name); n++) name = `Handcam Pin ${n}`;
+    let name = "Handcam Tools";
+    for (let n = 2; names.has(name); n++) name = `Handcam Tools ${n}`;
     await obs.call("CreateSourceFilter", { sourceName: e.source, filterName: name, filterKind: FILTER_KIND });
     await refreshSources({ source: e.source, filter: name });
   } catch (err) { setMsg(err.message, true); }
@@ -1026,7 +1026,7 @@ function updateLiveUi() {
   const off = rawApi === false;
   $("liveOn").disabled = off;
   $("liveLabel").title = off
-    ? "This OBS's Handcam Pin plugin can't send its input to the editor, so the raw view is a still. Update the plugin to get a live view."
+    ? "This OBS's Handcam Tools plugin can't send its input to the editor, so the raw view is a still. Update the plugin to get a live view."
     : "Keep the raw camera view updating (a few frames per second). Off: press Grab frame for a sharp still (up to 1920 px).";
   $("grabBtn").classList.toggle("hidden", liveWanted());
   if (!liveWanted() && $("rawLabel").classList.contains("live")) {
@@ -1112,7 +1112,7 @@ $("liveOn").onchange = () => { store.set("live", $("liveOn").checked ? "1" : "0"
 // "Grab frame", and the first frame after picking a source.
 async function grab(maxSize = RAW_SHARP_MAX) {
   const t = target; // renames update this object in place
-  if (!t) throw new Error("Pick a source with a Handcam Pin filter first.");
+  if (!t) throw new Error("Pick a source with a Handcam Tools filter first.");
   if (rawApi !== false) {
     try {
       if (await fetchRaw(t, maxSize) && !liveWanted())

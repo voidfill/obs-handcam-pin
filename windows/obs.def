@@ -1,4 +1,4 @@
-; libobs exports used by handcam-pin. build.sh turns this into an import
+; libobs exports used by handcam-tools. build.sh turns this into an import
 ; library (obs.lib) so the Windows build needs no OBS SDK. If you call a new
 ; libobs function, add it here (the link step will tell you which is missing).
 LIBRARY obs.dll
@@ -149,6 +149,7 @@ EXPORTS
 	obs_source_filter_count
 	obs_source_get_base_height
 	obs_source_get_base_width
+	obs_source_get_display_name
 	obs_source_get_filter_by_name
 	obs_source_get_height
 	obs_source_get_name

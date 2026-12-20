@@ -1,14 +1,15 @@
-# Handcam Pin installer for Windows. Paste into PowerShell:
+# Handcam Tools installer for Windows. Paste into PowerShell:
 #
-#   irm https://github.com/voidfill/obs-handcam-pin/releases/latest/download/install.ps1 | iex
+#   irm https://github.com/voidfill/obs-handcam-tools/releases/latest/download/install.ps1 | iex
 #
-# Installs into C:\ProgramData\obs-studio\plugins\handcam-pin, which every
+# Installs into C:\ProgramData\obs-studio\plugins\handcam-tools, which every
 # non-portable OBS 31+ loads (regular installer and Steam alike), and removes old
-# copies from OBS's program folder that would otherwise be loaded instead.
+# copies from OBS's program folder that would otherwise be loaded instead, as well
+# as Handcam Pin, this plugin's old name: OBS would load both and they would clash.
 # No admin rights unless such an old copy has to be removed.
 #
 # The release workflow fills in the @...@ values. To install a zip you already have
-# (or to test this script from the repo), set $env:HANDCAM_PIN_ZIP to its path first.
+# (or to test this script from the repo), set $env:HANDCAM_TOOLS_ZIP to its path first.
 #
 # Keep this file pure ASCII: PowerShell 5.1's irm decodes release assets as Latin-1.
 
@@ -17,12 +18,13 @@ Set-StrictMode -Off                        # a strict mode from the user's profi
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest crawls with the progress bar on PS 5.1
 
-$Name    = 'handcam-pin'
+$Name    = 'handcam-tools'
+$OldName = 'handcam-pin'   # what the plugin was called up to 0.3.0
 $Version = '@VERSION@'
 $Repo    = '@REPO@'
 $Sha256  = '@SHA256@'
 $MinObs  = 31
-$Files   = @("$Name.dll", "bin\64bit\$Name.dll", 'data\handcam-pin.effect', 'data\antilag.effect', 'data\editor.html')
+$Files   = @("$Name.dll", "bin\64bit\$Name.dll", 'data\straighten.effect', 'data\antilag.effect', 'data\editor.html')
 $Session = (Get-Process -Id $PID).SessionId
 $PortableRunning = @{}   # lower-cased OBS folders running with --portable
 
@@ -91,20 +93,20 @@ function Get-ObsDirs([string[]]$extra) {
     return @($found.Values)
 }
 
-function Install-HandcamPin {
+function Install-HandcamTools {
     if (-not [Environment]::Is64BitOperatingSystem) { throw 'OBS plugins need 64-bit Windows.' }
-    $label = if ($Version.StartsWith('@')) { 'Handcam Pin' } else { "Handcam Pin $Version" }
+    $label = if ($Version.StartsWith('@')) { 'Handcam Tools' } else { "Handcam Tools $Version" }
     Say "Installing $label..." White
 
     $tmp = Join-Path ([IO.Path]::GetTempPath()) ("$Name-" + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $tmp | Out-Null
     try {
         # 1. Get the release zip.
-        if ($env:HANDCAM_PIN_ZIP) {
-            $zip = (Resolve-Path -LiteralPath $env:HANDCAM_PIN_ZIP).Path
+        if ($env:HANDCAM_TOOLS_ZIP) {
+            $zip = (Resolve-Path -LiteralPath $env:HANDCAM_TOOLS_ZIP).Path
             Say "Using $zip"
         } elseif ($Version.StartsWith('@')) {
-            throw 'this is the unreleased script from the repository. Use the one-liner from the README, or set $env:HANDCAM_PIN_ZIP to a release zip.'
+            throw 'this is the unreleased script from the repository. Use the one-liner from the README, or set $env:HANDCAM_TOOLS_ZIP to a release zip.'
         } else {
             [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
             $url = "https://github.com/$Repo/releases/download/v$Version/$Name-$Version-windows.zip"
@@ -123,7 +125,7 @@ function Install-HandcamPin {
         $src = Join-Path $unpacked $Name
         foreach ($f in $Files) {
             if (-not (Test-Path -LiteralPath (Join-Path $src $f))) {
-                throw "$zip is not a Handcam Pin Windows release zip, or one too old for this installer."
+                throw "$zip is not a Handcam Tools Windows release zip, or one too old for this installer."
             }
         }
 
@@ -155,10 +157,10 @@ function Install-HandcamPin {
             $kind = if (Test-Portable $dir) { 'portable OBS' } else { 'OBS' }
             Say "Found $kind $($ver.ProductVersion) in $dir"
             if ($ver.FileMajorPart -lt $MinObs) {
-                Say "  Handcam Pin needs OBS $MinObs or newer. Update OBS, or the plugin won't load." Yellow
+                Say "  Handcam Tools needs OBS $MinObs or newer. Update OBS, or the plugin won't load." Yellow
             }
             if ((Get-ExeMachine $exe) -eq 0xAA64) {
-                Say '  This is the ARM64 build of OBS, which cannot load Handcam Pin (x64 only so far). The x64 build of OBS works.' Yellow
+                Say '  This is the ARM64 build of OBS, which cannot load Handcam Tools (x64 only so far). The x64 build of OBS works.' Yellow
             }
             if ($kind -eq 'portable OBS') {
                 Say '  Portable OBS ignores C:\ProgramData. See "Portable OBS" in the README to install there.' Yellow
@@ -168,18 +170,22 @@ function Install-HandcamPin {
         # 4. Old copies in OBS program folders (e.g. from copying the zip there by
         #    hand). OBS 31/32 may load such a copy instead of ours; OBS 33 loads
         #    ours first and skips it, but an old copy is never what anyone wants.
-        $stale = @()
+        #    Plus the plugin under its old name, which also lives in our own folder.
+        $base = Join-Path $env:ProgramData 'obs-studio\plugins'
+        $stale = @(Join-Path $base $OldName)
+        $renamed = Test-Path -LiteralPath $stale[0]
         foreach ($dir in $obsDirs) {
             if (Test-Portable $dir) { continue }   # a portable OBS's own copy is the one it uses
-            $stale += Join-Path $dir 'obs-plugins\64bit\handcam-pin.dll'
-            $stale += Join-Path $dir 'obs-plugins\64bit\handcam-pin.pdb'
-            $stale += Join-Path $dir 'data\obs-plugins\handcam-pin'
+            foreach ($n in $Name, $OldName) {
+                $stale += Join-Path $dir "obs-plugins\64bit\$n.dll"
+                $stale += Join-Path $dir "obs-plugins\64bit\$n.pdb"
+                $stale += Join-Path $dir "data\obs-plugins\$n"
+            }
         }
         $stale = @($stale | Where-Object { Test-Path -LiteralPath $_ })
 
         # 5. Replace the plugin folder, then remove the old copies. Whatever fails
         #    for lack of rights is retried in one elevated PowerShell (one UAC prompt).
-        $base = Join-Path $env:ProgramData 'obs-studio\plugins'
         $dest = Join-Path $base $Name
         $needAdmin = $false
         try {
@@ -231,10 +237,15 @@ function Install-HandcamPin {
 
     Say ''
     Say "$label is installed in $dest" Green
+    if ($renamed) {
+        Say ''
+        Say 'Handcam Pin is now called Handcam Tools. Your corners and settings are kept.'
+        Say 'If you use the editor as a dock in OBS, copy the new Dock URL from the filter into it.'
+    }
     Say ''
     Say 'Next:' White
     Say '  1. Start OBS.'
-    Say '  2. Right-click your webcam source > Filters > + > Handcam Pin.'
+    Say '  2. Right-click your handcam source > Filters > + > Handcam Tools.'
     Say '  3. Tools > WebSocket Server Settings > tick "Enable WebSocket server".'
     Say '  4. In the filter, click "Open editor" and drag the corners onto your mousepad.'
     Say ''
@@ -242,9 +253,9 @@ function Install-HandcamPin {
 }
 
 try {
-    Install-HandcamPin
+    Install-HandcamTools
 } catch {
     Say ''
-    Say "Handcam Pin was not installed: $($_.Exception.Message)" Red
+    Say "Handcam Tools was not installed: $($_.Exception.Message)" Red
 }
 }

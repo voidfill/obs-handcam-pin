@@ -1,4 +1,4 @@
-// handcam-pin: perspective warp. The plugin uploads the 3x3 homography H
+// handcam-tools: perspective warp. The plugin uploads the 3x3 homography H
 // (unit square -> source uv) as three rows. For each output uv:
 //   src = H * (uv, 1);  src.xy /= src.z;  sample, transparent outside [0,1].
 // Only scalar comparisons are used so it translates to both HLSL and GLSL.

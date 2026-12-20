@@ -1,5 +1,5 @@
 /*
- * handcam-pin — OBS Studio video filter that perspective-corrects an angled
+ * handcam-tools — OBS Studio video filter that perspective-corrects an angled
  * webcam ("handcam"). Four corners (normalized 0..1 source coordinates) define
  * a quad in the source image; the filter warps that quad to fill the output.
  *
@@ -39,7 +39,7 @@ extern char **environ;
 #endif
 
 OBS_DECLARE_MODULE()
-OBS_MODULE_USE_DEFAULT_LOCALE("handcam-pin", "en-US")
+OBS_MODULE_USE_DEFAULT_LOCALE("handcam-tools", "en-US")
 
 MODULE_EXPORT const char *obs_module_description(void)
 {
@@ -61,7 +61,7 @@ static const double default_corners[NUM_COORDS] = {0.1, 0.1, 0.9, 0.1, 0.9, 0.9,
 #define CAMERA_FPS_PICTURES 256
 #define CAMERA_FPS_WINDOW 2000000000ULL /* ns */
 
-struct handcam_pin {
+struct handcam_tools {
 	obs_source_t *source;
 
 	gs_effect_t *effect;
@@ -187,7 +187,7 @@ static bool compute_homography(const double q[NUM_COORDS], float out[9])
 static const char *hp_get_name(void *unused)
 {
 	UNUSED_PARAMETER(unused);
-	return obs_module_text("HandcamPin");
+	return obs_module_text("HandcamTools");
 }
 
 /* file:// URL of the editor, set in obs_module_post_load. */
@@ -232,7 +232,7 @@ static uint32_t even_px(double v)
 	return p < 2 ? 2 : p;
 }
 
-static void output_size(struct handcam_pin *f, uint32_t *ow, uint32_t *oh)
+static void output_size(struct handcam_tools *f, uint32_t *ow, uint32_t *oh)
 {
 	obs_source_t *target = obs_filter_get_target(f->source);
 	uint32_t sw = target ? obs_source_get_base_width(target) : 0;
@@ -254,7 +254,7 @@ static void output_size(struct handcam_pin *f, uint32_t *ow, uint32_t *oh)
 
 static void hp_update(void *data, obs_data_t *settings)
 {
-	struct handcam_pin *f = data;
+	struct handcam_tools *f = data;
 	double c[NUM_COORDS];
 	float h[9];
 
@@ -283,14 +283,14 @@ static void hp_update(void *data, obs_data_t *settings)
 
 static void *hp_create(obs_data_t *settings, obs_source_t *source)
 {
-	struct handcam_pin *f = bzalloc(sizeof(*f));
+	struct handcam_tools *f = bzalloc(sizeof(*f));
 	f->source = source;
 
 	/* Always start from a valid matrix so a bad saved quad can't break us. */
 	memcpy(f->corners, default_corners, sizeof(default_corners));
 	compute_homography(default_corners, f->h);
 
-	char *path = obs_module_file("handcam-pin.effect");
+	char *path = obs_module_file("straighten.effect");
 	char *errors = NULL;
 
 	obs_enter_graphics();
@@ -318,7 +318,7 @@ static void *hp_create(obs_data_t *settings, obs_source_t *source)
 
 static void hp_destroy(void *data)
 {
-	struct handcam_pin *f = data;
+	struct handcam_tools *f = data;
 
 	obs_enter_graphics();
 	if (f->effect)
@@ -371,7 +371,7 @@ bool draw_filter_input(obs_source_t *filter, gs_texrender_t *into, uint32_t cx, 
 }
 
 /* Render our input scaled down into raw_tex and queue a GPU->CPU copy. */
-static void capture_raw_input(struct handcam_pin *f)
+static void capture_raw_input(struct handcam_tools *f)
 {
 	f->raw_want = false;
 
@@ -415,7 +415,7 @@ static void capture_raw_input(struct handcam_pin *f)
  * before drawing it. We only count them, for the editor's fps display. */
 static struct obs_source_frame *hp_filter_video(void *data, struct obs_source_frame *frame)
 {
-	struct handcam_pin *f = data;
+	struct handcam_tools *f = data;
 	const uint32_t n = atomic_load(&f->picture_count);
 	atomic_store(&f->pictures[n % CAMERA_FPS_PICTURES], obs_get_video_frame_time());
 	atomic_store(&f->picture_count, n + 1);
@@ -423,7 +423,7 @@ static struct obs_source_frame *hp_filter_video(void *data, struct obs_source_fr
 }
 
 /* Pictures per second over the last moments. */
-static double camera_fps(struct handcam_pin *f)
+static double camera_fps(struct handcam_tools *f)
 {
 	const uint64_t now = obs_get_video_frame_time();
 	const uint32_t count = atomic_load(&f->picture_count);
@@ -444,7 +444,7 @@ static double camera_fps(struct handcam_pin *f)
 
 static void hp_render(void *data, gs_effect_t *unused)
 {
-	struct handcam_pin *f = data;
+	struct handcam_tools *f = data;
 	UNUSED_PARAMETER(unused);
 
 	if (f->raw_want) {
@@ -480,7 +480,7 @@ static void hp_render(void *data, gs_effect_t *unused)
 /* ------------------------------------------------------------------------ */
 /* Properties                                                               */
 
-static bool set_corners(struct handcam_pin *f, const double c[NUM_COORDS])
+static bool set_corners(struct handcam_tools *f, const double c[NUM_COORDS])
 {
 	obs_data_t *s = obs_data_create();
 	for (int i = 0; i < NUM_COORDS; i++)
@@ -494,7 +494,7 @@ static bool on_rotate(obs_properties_t *props, obs_property_t *p, void *data)
 {
 	UNUSED_PARAMETER(props);
 	UNUSED_PARAMETER(p);
-	struct handcam_pin *f = data;
+	struct handcam_tools *f = data;
 	const double *o = f->corners;
 	/* TL <- BL <- BR <- TR <- TL */
 	const double c[NUM_COORDS] = {o[BL_X], o[BL_Y], o[TL_X], o[TL_Y], o[TR_X], o[TR_Y], o[BR_X], o[BR_Y]};
@@ -505,7 +505,7 @@ static bool on_mirror(obs_properties_t *props, obs_property_t *p, void *data)
 {
 	UNUSED_PARAMETER(props);
 	UNUSED_PARAMETER(p);
-	struct handcam_pin *f = data;
+	struct handcam_tools *f = data;
 	const double *o = f->corners;
 	/* swap TL<->TR, BL<->BR */
 	const double c[NUM_COORDS] = {o[TR_X], o[TR_Y], o[TL_X], o[TL_Y], o[BL_X], o[BL_Y], o[BR_X], o[BR_Y]};
@@ -543,7 +543,7 @@ static char *abs_slashes(char *rel)
  * pressed, so password changes are picked up. The password is already stored
  * in plain text in obs-websocket's config.json in the same folder tree.
  */
-#define CONFIG_MARKER "/*HANDCAM_PIN_CONFIG*/null"
+#define CONFIG_MARKER "/*HANDCAM_TOOLS_CONFIG*/null"
 
 static char *bundled_editor_path(void)
 {
@@ -575,7 +575,7 @@ static char *live_editor_path(void)
  * by text (a ".." path would need our folder to exist on POSIX). */
 static char *websocket_config_path(void)
 {
-	char *dir = obs_module_config_path(""); /* .../plugin_config/handcam-pin/ */
+	char *dir = obs_module_config_path(""); /* .../plugin_config/handcam-tools/ */
 	if (!dir)
 		return NULL;
 	size_t n = strlen(dir);
@@ -815,7 +815,7 @@ static obs_properties_t *hp_properties(void *data)
  * waits on the GPU for it. The filter is never switched off, so the stream
  * doesn't flicker and the editor can poll this for a live view.
  */
-#define VENDOR_NAME "handcam-pin"
+#define VENDOR_NAME "handcam-pin" /* the plugin's old name, kept so older editor pages keep working */
 
 /* Mirrors obs-websocket's lib/obs-websocket-api.h (copied by obs-websocket). */
 struct ws_request_callback {
@@ -889,7 +889,7 @@ static char *rgba_to_bmp_url(const uint8_t *rgba, uint32_t w, uint32_t h)
 }
 
 /* One request per filter at a time (two editors, or overlapping polls). */
-static bool claim_raw(struct handcam_pin *f)
+static bool claim_raw(struct handcam_tools *f)
 {
 	for (int i = 0; i < 1000; i++) {
 		if (!atomic_exchange(&f->raw_busy, true))
@@ -900,7 +900,7 @@ static bool claim_raw(struct handcam_pin *f)
 }
 
 /* Wait until hp_render has done the armed capture, or the timeout passes. */
-static bool wait_for_capture(struct handcam_pin *f, uint32_t timeout_ms)
+static bool wait_for_capture(struct handcam_tools *f, uint32_t timeout_ms)
 {
 	uint64_t end = os_gettime_ns() + (uint64_t)timeout_ms * 1000000;
 	while (!atomic_load(&f->raw_signal)) {
@@ -912,7 +912,7 @@ static bool wait_for_capture(struct handcam_pin *f, uint32_t timeout_ms)
 }
 
 /* The source and filter a request names. Release both; NULL if not ours. */
-static struct handcam_pin *find_filter(obs_data_t *request, obs_source_t **source, obs_source_t **filter)
+static struct handcam_tools *find_filter(obs_data_t *request, obs_source_t **source, obs_source_t **filter)
 {
 	*source = obs_get_source_by_name(obs_data_get_string(request, "source"));
 	*filter = *source ? obs_source_get_filter_by_name(*source, obs_data_get_string(request, "filter")) : NULL;
@@ -944,7 +944,7 @@ static void vendor_get_raw_frame(obs_data_t *request, obs_data_t *response, void
 	uint32_t w = 0, h = 0, sw = 0, sh = 0;
 
 	obs_source_t *source, *filter;
-	struct handcam_pin *f = find_filter(request, &source, &filter);
+	struct handcam_tools *f = find_filter(request, &source, &filter);
 
 	long long max = obs_data_get_int(request, "max_size");
 	uint32_t ow = source ? obs_source_get_width(source) : 0;
@@ -953,9 +953,9 @@ static void vendor_get_raw_frame(obs_data_t *request, obs_data_t *response, void
 	if (!source) {
 		error = "No source by that name.";
 	} else if (!f) {
-		error = "That source has no Handcam Pin filter by that name.";
+		error = "That source has no Handcam Tools filter by that name.";
 	} else if (!obs_source_enabled(filter)) {
-		error = "The Handcam Pin filter is switched off.";
+		error = "The Handcam Tools filter is switched off.";
 	} else if (!ow || !oh) {
 		error = "The source has no video yet.";
 	} else if (!claim_raw(f)) {
@@ -1051,7 +1051,7 @@ static void calibration_end(void)
 {
 	if (!calibration.source)
 		return;
-	struct handcam_pin *f = obs_obj_get_data(calibration.filter);
+	struct handcam_tools *f = obs_obj_get_data(calibration.filter);
 	motion_destroy(f->motion);
 	f->motion = NULL;
 	mouse_stop(calibration.mouse);
@@ -1072,7 +1072,7 @@ static void calibration_frame(void *unused)
 		calibration_end();
 		return;
 	}
-	struct handcam_pin *f = obs_obj_get_data(calibration.filter);
+	struct handcam_tools *f = obs_obj_get_data(calibration.filter);
 	if (!motion_is_current(f->motion))
 		render_unseen(calibration.source); /* not in any visible scene */
 }
@@ -1088,10 +1088,10 @@ static void vendor_start_calibration(obs_data_t *request, obs_data_t *response, 
 {
 	UNUSED_PARAMETER(priv);
 	obs_source_t *source, *filter;
-	struct handcam_pin *f = find_filter(request, &source, &filter);
+	struct handcam_tools *f = find_filter(request, &source, &filter);
 	if (!f || !obs_source_enabled(filter)) {
-		obs_data_set_string(response, "error", f ? "The Handcam Pin filter is switched off."
-							 : "That source has no Handcam Pin filter by that name.");
+		obs_data_set_string(response, "error", f ? "The Handcam Tools filter is switched off."
+							 : "That source has no Handcam Tools filter by that name.");
 		obs_source_release(filter);
 		obs_source_release(source);
 		return;
@@ -1129,7 +1129,7 @@ static void vendor_stop_calibration(obs_data_t *request, obs_data_t *response, v
 	double t0 = 0.0;
 	obs_enter_graphics();
 	if (calibration.source) {
-		struct handcam_pin *f = obs_obj_get_data(calibration.filter);
+		struct handcam_tools *f = obs_obj_get_data(calibration.filter);
 		samples = motion_result(f->motion, &t0);
 		if (calibration.mouse)
 			mouse = mouse_result(calibration.mouse, t0);
@@ -1155,14 +1155,14 @@ static void vendor_get_status(obs_data_t *request, obs_data_t *response, void *p
 {
 	UNUSED_PARAMETER(priv);
 	obs_source_t *source, *filter;
-	struct handcam_pin *f = find_filter(request, &source, &filter);
+	struct handcam_tools *f = find_filter(request, &source, &filter);
 	if (f) {
 		antilag_status(source, response);
 		if ((obs_source_get_output_flags(source) & OBS_SOURCE_ASYNC) && obs_source_showing(source) &&
 		    obs_source_enabled(filter))
 			obs_data_set_double(response, "camera_fps", camera_fps(f));
 	} else {
-		obs_data_set_string(response, "error", "That source has no Handcam Pin filter by that name.");
+		obs_data_set_string(response, "error", "That source has no Handcam Tools filter by that name.");
 	}
 	obs_source_release(filter);
 	obs_source_release(source);
@@ -1217,7 +1217,7 @@ static void register_vendor_requests(void)
 
 /* ------------------------------------------------------------------------ */
 
-static struct obs_source_info handcam_pin_filter = {
+static struct obs_source_info handcam_tools_filter = {
 	.id = FILTER_ID,
 	.type = OBS_SOURCE_TYPE_FILTER,
 	.output_flags = OBS_SOURCE_VIDEO,
@@ -1235,7 +1235,13 @@ static struct obs_source_info handcam_pin_filter = {
 
 bool obs_module_load(void)
 {
-	obs_register_source(&handcam_pin_filter);
+	/* Both would register the same filter and fight over the sound offsets. */
+	if (obs_source_get_display_name(FILTER_ID)) {
+		blog(LOG_ERROR, LOG_PREFIX "not loaded: its old version, Handcam Pin, is still installed. "
+					   "Delete the handcam-pin plugin folder and restart OBS.");
+		return false;
+	}
+	obs_register_source(&handcam_tools_filter);
 	antilag_load();
 	obs_add_main_rendered_callback(calibration_frame, NULL);
 	blog(LOG_INFO, LOG_PREFIX "loaded version %s", PLUGIN_VERSION);

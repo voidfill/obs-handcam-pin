@@ -1,22 +1,23 @@
-# Handcam Pin
+# Handcam Tools
 
-An OBS Studio plugin for handcams (a webcam filming your mouse hand). It does two
-things:
+An OBS Studio plugin for people who show a handcam: a camera filming your mouse hand
+while you play. It fixes the two things that make handcams look off.
 
-- **Pin** straightens an angled camera. Mounting it at a steep angle keeps your
-  monitor from blocking its view of the mousepad. You drag four corners onto your
-  mousepad in a small browser editor, and that area is warped to fill the output.
-- **[Anti-lag](#anti-lag)** hides the camera's delay. Webcams arrive late, so your
-  hand trails the game. Anti-lag shows the game and plays the sound later by the same
-  time, and measures how late your camera is for you.
+- **[Straighten](#straighten):** film your mousepad from any angle and show it as if the
+  camera were right above it. Mount the camera wherever it fits without your monitor
+  getting in the way, then drag four corners onto your mousepad.
+- **[Anti-lag](#anti-lag):** webcams arrive late, so your hand trails the game. Handcam
+  Tools measures how late yours is and delays the game and its sound to match. Only your
+  stream and recordings are delayed, never the game you're playing.
 
-![The editor: corners pinned onto a mousepad filmed at a steep angle in the live raw camera view (left), the straightened output (right)](docs/editor.jpg)
+![The editor: a mousepad filmed at a steep angle in the live camera view, with a corner handle on each of its corners (left), and the straightened handcam (right)](docs/editor.jpg)
 
-- Native plugin in plain C. It depends only on libobs, with no Qt and no
-  obs-shaderfilter.
-- Builds for Windows, Linux and macOS (universal), for OBS 31 and newer.
-- The editor works in any browser and as an OBS dock. Both the raw camera view
-  and the warped output update live while you drag.
+You set both up in a small editor with a live view of your camera, in your browser or as
+a dock inside OBS.
+
+**You need** a camera that films your hand and mousepad, already added to OBS 31 or newer
+as a source. The plugin is made for handcams only: it isn't designed or tested for
+facecams or other cameras.
 
 > **Status:** tested on Windows 11 with OBS 32.2, using both the Direct3D 11 and
 > OpenGL renderers. The Linux and macOS builds come from CI and haven't been tried
@@ -31,25 +32,27 @@ Open PowerShell (press Start, type `PowerShell`, press Enter), paste this line a
 press Enter:
 
 ```powershell
-irm https://github.com/voidfill/obs-handcam-pin/releases/latest/download/install.ps1 | iex
+irm https://github.com/voidfill/obs-handcam-tools/releases/latest/download/install.ps1 | iex
 ```
 
 (In Command Prompt instead, run
-`powershell -c "irm https://github.com/voidfill/obs-handcam-pin/releases/latest/download/install.ps1 | iex"`.)
+`powershell -c "irm https://github.com/voidfill/obs-handcam-tools/releases/latest/download/install.ps1 | iex"`.)
 
 It downloads the latest release, checks its checksum and installs it into
-`C:\ProgramData\obs-studio\plugins\handcam-pin`. That folder works for every
+`C:\ProgramData\obs-studio\plugins\handcam-tools`. That folder works for every
 OBS 31+ install: the installer from obsproject.com, Steam, winget and so on. If OBS
 is open, it waits for you to close it. If an old copy of the plugin is in OBS's own
 program folder (for example from copying files there by hand), it removes that copy,
-which may need one admin prompt. You can [read the script](install/install.ps1) first.
+which may need one admin prompt. It also removes the plugin's old version,
+[Handcam Pin](#coming-from-handcam-pin). You can [read the script](install/install.ps1)
+first.
 
 ### macOS and Linux
 
 Paste this into a terminal:
 
 ```bash
-curl -fsSL https://github.com/voidfill/obs-handcam-pin/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/voidfill/obs-handcam-tools/releases/latest/download/install.sh | sh
 ```
 
 It installs into your own OBS plugin folder, with no `sudo`. On Linux it finds the
@@ -57,13 +60,24 @@ regular, Flatpak and Snap OBS and uses the folder that version loads from. On
 macOS, files downloaded with `curl` aren't quarantined, so Gatekeeper doesn't
 complain. You can [read the script](install/install.sh) first.
 
-Then start OBS and continue with [Usage](#usage). In the OBS log you should see
-`[handcam-pin] loaded version …`.
+Then start OBS and continue with [Straighten](#straighten). In the OBS log you should see
+`[handcam-tools] loaded version …`.
 
 **Updating:** run the same command again. Your corners and shape are stored in
 your OBS scene collection, so they're kept. **Uninstalling:** switch
 [Anti-lag](#anti-lag) off if you use it (see there for why), close OBS and delete the
 folder the installer printed.
+
+### Coming from Handcam Pin
+
+Handcam Tools is the new name of Handcam Pin (up to version 0.3.0). Install it with the
+command above: it removes the old version, and your corners, shape and scenes are kept.
+Your filter keeps the name it has in OBS. Two things to do by hand:
+
+- If you use the editor as a dock, copy the new *Dock URL* from the filter into
+  *Docks → Custom Browser Docks*.
+- If you install from the zip, delete the old `handcam-pin` folder first. While it's
+  there, Handcam Tools doesn't load, because the two would clash.
 
 <details><summary>Manual install from the zip</summary>
 
@@ -75,9 +89,9 @@ needed. (`ProgramData` is hidden in Explorer, but typing the path works.) You sh
 end up with:
 
 ```
-C:\ProgramData\obs-studio\plugins\handcam-pin\handcam-pin.dll            ← loaded by OBS 33+
-C:\ProgramData\obs-studio\plugins\handcam-pin\bin\64bit\handcam-pin.dll  ← loaded by OBS 31–32
-C:\ProgramData\obs-studio\plugins\handcam-pin\data\
+C:\ProgramData\obs-studio\plugins\handcam-tools\handcam-tools.dll            ← loaded by OBS 33+
+C:\ProgramData\obs-studio\plugins\handcam-tools\bin\64bit\handcam-tools.dll  ← loaded by OBS 31–32
+C:\ProgramData\obs-studio\plugins\handcam-tools\data\
 ```
 
 The DLL is in there twice on purpose, so the same folder works with every OBS
@@ -85,13 +99,13 @@ version. Don't also copy it into OBS's program folder (for Steam,
 `steamapps\common\OBS Studio`). OBS doesn't need it there, and an old copy there can
 be loaded instead of a newer one.
 
-**Portable OBS** ignores `ProgramData`. For OBS 33+, copy the whole `handcam-pin`
+**Portable OBS** ignores `ProgramData`. For OBS 33+, copy the whole `handcam-tools`
 folder to `<OBS folder>\plugins\`. For OBS 31–32, use the old layout (this needs
 admin rights under `C:\Program Files`):
 
 ```
-<OBS folder>\obs-plugins\64bit\handcam-pin.dll        ← from handcam-pin\bin\64bit\
-<OBS folder>\data\obs-plugins\handcam-pin\            ← contents of handcam-pin\data\
+<OBS folder>\obs-plugins\64bit\handcam-tools.dll        ← from handcam-tools\bin\64bit\
+<OBS folder>\data\obs-plugins\handcam-tools\            ← contents of handcam-tools\data\
 ```
 
 **Linux:** extract the zip into `~/.local/share/obs-studio/plugins/` for OBS 33+, or
@@ -102,18 +116,18 @@ use `~/snap/obs-studio/current/.local/share/obs-studio/plugins/` (33+) or
 `~/snap/obs-studio/common/.config/obs-studio/plugins/` (31–32). Keep only one copy:
 OBS 33 prefers the first location.
 
-**macOS:** copy `handcam-pin.plugin` into `~/Library/Application Support/obs-studio/plugins/`.
+**macOS:** copy `handcam-tools.plugin` into `~/Library/Application Support/obs-studio/plugins/`.
 The bundle is ad-hoc signed, not notarized. If you downloaded it in a browser and
 macOS refuses to load it, run:
 
 ```bash
-xattr -dr com.apple.quarantine ~/Library/Application\ Support/obs-studio/plugins/handcam-pin.plugin
+xattr -dr com.apple.quarantine ~/Library/Application\ Support/obs-studio/plugins/handcam-tools.plugin
 ```
 </details>
 
-## Usage
+## Straighten
 
-1. **Add the filter.** Right-click your webcam source → *Filters* → **+** → *Handcam Pin*.
+1. **Add the filter.** Right-click your handcam source → *Filters* → **+** → *Handcam Tools*.
    (The editor can also add it for you, see step 3.)
 2. **Turn on obs-websocket.** Tick *Tools → WebSocket Server Settings → Enable WebSocket
    server*. That's all: you don't need to copy the password, the plugin passes it
@@ -121,8 +135,8 @@ xattr -dr com.apple.quarantine ~/Library/Application\ Support/obs-studio/plugins
 3. **Open the editor.** Click *Open editor* at the top of the filter's properties. It
    opens in your browser and connects by itself. To keep it inside OBS instead, copy
    the *Dock URL* shown below the button into *Docks → Custom Browser Docks*.
-4. **Pick the source** from the *Source* dropdown. Sources that already have the
-   filter are listed first. For any other video source, press **Add filter**.
+4. **Pick your handcam** from the *Source* dropdown. Sources that already have the
+   filter are listed first. If your handcam doesn't have it yet, press **Add filter**.
    The left pane shows the camera as the filter receives it (unwarped, a few
    frames per second), with the saved corners on top.
 5. **Drag the corners** onto the four corners of your mousepad. The right-hand
@@ -136,49 +150,11 @@ source in your scene. To keep its box fixed, right-click the source in the scene
 *Automatic* to *Fit* (OBS 32.1+). On OBS 31–32.0 the same setting is called
 *Bounding Box Type: Scale to inner bounds*.
 
-### Editor controls
-
-| Action | How |
-| --- | --- |
-| Move a corner | Drag its handle (a magnifier appears) |
-| Move the whole quad | Drag inside it |
-| Nudge | Arrow keys move the selected corner or the whole quad by 1 px. Hold *Shift* for 10 px, *Alt* for ¼ px |
-| Select a corner | Click it, or press *Tab* while the canvas has focus. *Esc* deselects |
-| Rotate 90° | Cycles the corners (TL←BL←BR←TR), turning the output a quarter turn |
-| Mirror | Swaps left and right corners |
-| Reset | Back to the default 10 % inset |
-| Shape | *Mousepad size* (width × height), *Square* or *Same as camera* |
-| Camera settings | Opens the source's OBS properties (focus, exposure etc. are under *Configure Video* on Windows) |
-| fps counter | Pictures the camera really sends per second. Yellow or red means too few, click it for advice |
-| Anti-lag, −, +, Calibrate | See [Anti-lag](#anti-lag) |
-| grid / preview | Toggle the perspective grid and the live output pane |
-| live | Keep the raw camera view updating. Turn it off to freeze it; *Grab frame* then takes a sharp still (up to 1920 px) |
-
-The thick green edge is the top of the output. Changes are sent to OBS while you
-drag, and changes made in OBS (sliders, the buttons in the filter dialog) appear in
-the editor within about half a second.
-
-**How the editor gets the connection details.** On every start, and when you press
-*Open editor*, the plugin writes a copy of `editor.html` into OBS's
-`plugin_config/handcam-pin/` folder with obs-websocket's port and password filled
-in. *Open editor* and the *Dock URL* use that copy, so a password change is picked
-up after the next OBS start. If the editor can't connect, it tells you to enable the
-WebSocket server and retries until you do.
-
-**If the editor takes 20 seconds to connect after OBS starts,** Windows is looking for a
-network proxy first, which holds up every connection of OBS's built-in browser, even to
-the same PC. Turn off *Windows Settings → Network & internet → Proxy → Automatically
-detect settings* (unless your network needs it) and it connects at once.
-
-To connect to OBS on another computer, open the editor's *Connection* section and enter
-its address and password.
-
-You can pass settings in the URL, for example
-`editor.html?host=127.0.0.1&port=4455&source=Webcam&filter=Handcam%20Pin`.
-Connection settings (including the password, unless you untick *remember*) are
-kept in the browser's local storage.
-
 ## Anti-lag
+
+A webcam needs time to expose, process and send each picture, often around a tenth of a
+second. The game is captured almost at once, so your hand visibly moves after the flick it
+caused. The camera can't be made earlier, so anti-lag shows everything else later.
 
 In the editor, press **Calibrate**, then **Start**, and move your mouse around in view
 of the camera for about 7 seconds. That measures how late your camera is and switches
@@ -212,6 +188,48 @@ exposure (*Camera settings* → *Configure Video*), makes the picture smoother a
 late. The fps counter next to *Camera settings* shows what the camera really sends, in
 yellow below 27 and red below 18. Click it for advice, and calibrate again after changing
 the camera.
+
+## Editor controls
+
+| Action | How |
+| --- | --- |
+| Move a corner | Drag its handle (a magnifier appears) |
+| Move the whole quad | Drag inside it |
+| Nudge | Arrow keys move the selected corner or the whole quad by 1 px. Hold *Shift* for 10 px, *Alt* for ¼ px |
+| Select a corner | Click it, or press *Tab* while the canvas has focus. *Esc* deselects |
+| Rotate 90° | Cycles the corners (TL←BL←BR←TR), turning the output a quarter turn |
+| Mirror | Swaps left and right corners |
+| Reset | Back to the default 10 % inset |
+| Shape | *Mousepad size* (width × height), *Square* or *Same as camera* |
+| Camera settings | Opens the source's OBS properties (focus, exposure etc. are under *Configure Video* on Windows) |
+| fps counter | Pictures the camera really sends per second. Yellow or red means too few, click it for advice |
+| Anti-lag, −, +, Calibrate | See [Anti-lag](#anti-lag) |
+| grid / preview | Toggle the perspective grid and the live output pane |
+| live | Keep the raw camera view updating. Turn it off to freeze it; *Grab frame* then takes a sharp still (up to 1920 px) |
+
+The thick green edge is the top of the output. Changes are sent to OBS while you
+drag, and changes made in OBS (sliders, the buttons in the filter dialog) appear in
+the editor within about half a second.
+
+**How the editor gets the connection details.** On every start, and when you press
+*Open editor*, the plugin writes a copy of `editor.html` into OBS's
+`plugin_config/handcam-tools/` folder with obs-websocket's port and password filled
+in. *Open editor* and the *Dock URL* use that copy, so a password change is picked
+up after the next OBS start. If the editor can't connect, it tells you to enable the
+WebSocket server and retries until you do.
+
+**If the editor takes 20 seconds to connect after OBS starts,** Windows is looking for a
+network proxy first, which holds up every connection of OBS's built-in browser, even to
+the same PC. Turn off *Windows Settings → Network & internet → Proxy → Automatically
+detect settings* (unless your network needs it) and it connects at once.
+
+To connect to OBS on another computer, open the editor's *Connection* section and enter
+its address and password.
+
+You can pass settings in the URL, for example
+`editor.html?host=127.0.0.1&port=4455&source=Handcam&filter=Handcam%20Tools`.
+Connection settings (including the password, unless you untick *remember*) are
+kept in the browser's local storage.
 
 ## Filter settings
 
@@ -255,15 +273,18 @@ CI (`.github/workflows/build.yml`) builds on native Linux, Windows and macOS run
 Pushing a `v*` tag publishes a GitHub release with the three zips and the two
 install scripts from [`install/`](install), with that release's version and zip
 checksums filled in. Both scripts also install a local zip if you set
-`HANDCAM_PIN_ZIP` to its path, which is how CI tests them.
+`HANDCAM_TOOLS_ZIP` to its path, which is how CI tests them.
 
-## Notes
+## How it works
 
+- **What it's made of.** A native plugin in plain C that depends only on libobs, with no Qt and
+  no obs-shaderfilter.
 - **Why "Open editor" isn't a link button.** OBS's URL buttons only open
   `http(s)` links, so the button asks the OS to open the bundled HTML file instead.
 - **How the raw view works.** obs-websocket can only screenshot a source with its
   filters applied, so the plugin answers the editor itself (an obs-websocket vendor
-  request, `handcam-pin` / `GetRawFrame`): it copies its own input while rendering,
+  request, `handcam-pin` / `GetRawFrame`; the vendor still has the plugin's old name): it
+  copies its own input while rendering,
   scaled down to about the size the editor shows it (up to 1920 px while you drag
   a corner, so the magnifier stays sharp). The filter stays on the whole time, so
   your stream doesn't flicker. Against an older plugin the editor falls back to a

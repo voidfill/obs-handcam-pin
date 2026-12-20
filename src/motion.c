@@ -1,5 +1,5 @@
 /*
- * handcam-pin — measures how the hand moves in the camera picture.
+ * handcam-tools — measures how the hand moves in the camera picture.
  *
  * The anti-lag calibration compares this with the mouse movement the editor
  * page sees; the time shift between the two is the camera's lag. Runs only

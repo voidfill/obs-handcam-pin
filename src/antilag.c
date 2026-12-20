@@ -1,5 +1,5 @@
 /*
- * handcam-pin — anti-lag: shows everything except the handcam later, so the
+ * handcam-tools — anti-lag: shows everything except the handcam later, so the
  * picture matches a camera that arrives late.
  *
  * OBS draws a scene bottom to top, straight onto the canvas. A "layer" source
@@ -9,7 +9,7 @@
  * live. That is one copy in and one copy out per frame, however many sources
  * the scene has.
  *
- * Users only flip a switch on the Handcam Pin filter. update_everything() then
+ * Users only flip a switch on the Handcam Tools filter. update_everything() then
  * adds the layer to each scene with that camera, keeps it in place, and delays
  * all audio by the same time.
  *
@@ -35,7 +35,8 @@
 
 /* Kept in a source's private settings, which OBS saves together with its sync
  * offset, so we always know which part of the offset is ours: after a crash, a
- * restart or a switch to another scene collection. */
+ * restart or a switch to another scene collection. The name is from when the
+ * plugin was called Handcam Pin; renaming it would lose track of those offsets. */
 #define P_ADDED "handcam_pin_added_sync_ns"
 
 static atomic_int filter_count;
@@ -724,7 +725,7 @@ static void update_everything(void *unused)
 
 /* Scenes can change in many ways (edits, undo, scripts, websocket clients), so
  * look a few times a second instead of chasing every signal. It only reads
- * lists, and it doesn't run at all without a Handcam Pin filter. */
+ * lists, and it doesn't run at all without a Handcam Tools filter. */
 static void on_tick(void *unused, float seconds)
 {
 	UNUSED_PARAMETER(unused);
