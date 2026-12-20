@@ -152,6 +152,7 @@
    ====================================================================== */
 
 const FILTER_KIND = "handcam_pin";
+const LAYER_KIND = "handcam_antilag_layer"; // the plugin's own anti-lag item
 const KEYS = ["tl_x", "tl_y", "tr_x", "tr_y", "br_x", "br_y", "bl_x", "bl_y"];
 const DEFAULTS = [0.1, 0.1, 0.9, 0.1, 0.9, 0.9, 0.1, 0.9];
 const LABELS = ["TL", "TR", "BR", "BL"];
@@ -567,7 +568,8 @@ function refreshSources(pref) {
     const { inputs } = await obs.call("GetInputList");
     const entries = [];
     await Promise.all(inputs.map(async (inp) => {
-      if (AUDIO_KIND.test(inp.unversionedInputKind || inp.inputKind || "")) return;
+      const kind = inp.unversionedInputKind || inp.inputKind || "";
+      if (AUDIO_KIND.test(kind) || kind === LAYER_KIND) return;
       let pins = [];
       try {
         const { filters } = await obs.call("GetSourceFilterList", { sourceName: inp.inputName });
@@ -620,7 +622,7 @@ async function selectEntry(e) {
     return;
   }
   const changed = !target || target.source !== e.source || target.filter !== e.filter;
-  target = { source: e.source, filter: e.filter };
+  if (changed) target = { source: e.source, filter: e.filter }; // else keep it: "target === t" tells others nothing changed
   store.set("source", e.source); store.set("filter", e.filter);
   if (changed) {
     const t = target;
@@ -730,7 +732,8 @@ function showLagBar() {
   let text = "Hand trailing the game? This delays the game and sound to match your camera.", warn = false;
   if (on && !frames) text = "No delay set: press Calibrate.";
   else if (on && st && !st.on_air) text = "Waiting: this handcam isn't on screen right now.";
-  else if (on && lag.empty > 1) { text = "Nothing to delay: put the game below the handcam in OBS's source list."; warn = true; }
+  else if (on && st && st.failed) { text = "Nothing is delayed: not enough video memory. Try a shorter delay."; warn = true; }
+  else if (on && lag.empty > 1) { text = "Nothing to delay: put the game below the handcam in OBS's source list, not in the same group."; warn = true; }
   else if (on) text = `Game and sound ${frames} frame${frames === 1 ? "" : "s"} later` + (st && st.memory ? ` · ${Math.round(st.memory / 1e6)} MB video memory` : "");
   $("lagInfo").textContent = text;
   $("lagInfo").classList.toggle("warn", warn);
@@ -897,7 +900,9 @@ async function calibrate() {
     // Locked, the pointer can't run into the edge of the screen or click anything.
     // (Not possible in an OBS dock.)
     try { await $("calib").requestPointerLock(); run.locked = true; } catch {}
-    const native = (await vendor("StartCalibration", { source: t.source, filter: t.filter })).records_mouse;
+    // The plugin hears the mouse of the PC that OBS runs on. Is that this one?
+    const samePC = /^(127\.|localhost$|\[::1\])/.test(new URL(obs.ws.url).hostname);
+    const native = (await vendor("StartCalibration", { source: t.source, filter: t.filter })).records_mouse && samePC;
     if (!run.locked) $("calText").textContent = native ? "Big, random strokes in all directions; the pointer may leave this window. Esc cancels."
       : "Big, random strokes in all directions, but keep the pointer inside this window. Esc cancels.";
     const offset = native ? 0 : await syncClock();
@@ -938,7 +943,7 @@ async function calibrate() {
     retry("The movement repeated too evenly to tell. Vary it: mix circles, zigzags and strokes of different length and speed.");
     return;
   }
-  if (target !== t) return;
+  if (target !== t) { $("calib").classList.add("hidden"); return; } // another camera was picked meanwhile
   setLag(true, result.ms);
   calPage(`Your camera is ${Math.round(result.ms)} ms late`,
     "Anti-lag is on: the game and all sound now come later by the same time.\nIf your hand still trails the game press +, if it leads press −.",

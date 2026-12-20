@@ -193,7 +193,7 @@ main() {
   say "  3. Tools > WebSocket Server Settings > tick \"Enable WebSocket server\"."
   say "  4. In the filter, click \"Open editor\" and drag the corners onto your mousepad."
   say ""
-  say "To update later, run the same command again. To uninstall, delete the folder above."
+  say "To update later, run the same command again. To uninstall, switch Anti-lag off in OBS, then delete the folder above."
 }
 
 # Everything runs from here, so a download cut off halfway through runs nothing.

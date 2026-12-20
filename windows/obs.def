@@ -88,6 +88,7 @@ EXPORTS
 	obs_filter_get_target
 	obs_find_module_file
 	obs_get_frame_interval_ns
+	obs_get_output_source
 	obs_get_proc_handler
 	obs_get_source_by_name
 	obs_get_video_frame_time
@@ -98,6 +99,7 @@ EXPORTS
 	obs_module_get_config_path
 	obs_module_load_locale
 	obs_obj_get_data
+	obs_obj_is_private
 	obs_properties_add_button
 	obs_properties_add_float
 	obs_properties_add_float_slider
@@ -140,6 +142,7 @@ EXPORTS
 	obs_sceneitem_visible
 	obs_source_active
 	obs_source_create
+	obs_source_create_private
 	obs_source_dec_showing
 	obs_source_enabled
 	obs_source_enum_filters
@@ -166,6 +169,7 @@ EXPORTS
 	obs_source_skip_video_filter
 	obs_source_update
 	obs_source_video_render
+	obs_transition_get_active_source
 	os_file_exists
 	os_get_abs_path_ptr
 	os_gettime_ns

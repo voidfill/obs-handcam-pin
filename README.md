@@ -61,8 +61,9 @@ Then start OBS and continue with [Usage](#usage). In the OBS log you should see
 `[handcam-pin] loaded version …`.
 
 **Updating:** run the same command again. Your corners and shape are stored in
-your OBS scene collection, so they're kept. **Uninstalling:** delete the folder the
-installer printed.
+your OBS scene collection, so they're kept. **Uninstalling:** switch
+[Anti-lag](#anti-lag) off if you use it (see there for why), close OBS and delete the
+folder the installer printed.
 
 <details><summary>Manual install from the zip</summary>
 
@@ -196,6 +197,8 @@ sound, comes later by that time, so your hand and the game line up.
 - **Sound** is delayed through OBS's own *Sync Offset* (*Advanced Audio Properties*), on
   top of any offset you set yourself. The camera's own microphone is left alone.
 - **Your stream, recordings and replays are delayed, the game you play is not.**
+- **In Studio Mode** only the program is delayed. The preview stays live, so you can edit
+  the scene as usual.
 - **Cost:** one copy in and one copy out per frame on the graphics card, plus video
   memory for the waiting frames. At 1080p60 that's about 8 MB per frame: 58 MB for
   100 ms. The editor shows the current amount.

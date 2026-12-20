@@ -16,9 +16,12 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
+#include <sys/stat.h> /* before util/platform.h (declares os_stat) */
+
 #include "plugin.h"
 
 #include <graphics/matrix4.h>
+#include <util/platform.h>
 
 #include <math.h>
 #include <stdatomic.h>
@@ -28,6 +31,7 @@
 #define LAYER_ID "handcam_antilag_layer"
 #define S_DELAY "delay_ms"
 #define CHECK_INTERVAL 0.25f /* seconds between checks for changed scenes */
+#define STEP_TIME 200000000ULL /* ns, see update_audio() */
 
 /* Kept in a source's private settings, which OBS saves together with its sync
  * offset, so we always know which part of the offset is ours: after a crash, a
@@ -52,32 +56,50 @@ static uint32_t frames_for(double ms)
 /* ------------------------------------------------------------------------ */
 /* The layer source                                                         */
 
+struct picture {
+	gs_texture_t *tex;
+	uint64_t time; /* OBS frame time */
+};
+
 struct layer {
 	obs_source_t *source;
 	gs_effect_t *effect;
 	_Atomic double delay_ms;
 
-	/* Graphics context only. frames[0] is the oldest of `count` pictures. */
-	gs_texture_t **frames;
+	/* Graphics context only. pictures[0] is the oldest of `count`. */
+	struct picture *pictures;
 	uint32_t count, capacity;
 	uint32_t w, h;
 	enum gs_color_format format;
-	uint64_t last; /* OBS frame time of the newest picture */
-	bool failed;
+	uint64_t last;   /* OBS frame time of the newest picture */
+	uint32_t failed; /* delay (frames) there was no video memory for, else 0 */
 };
 
 static atomic_llong buffer_bytes; /* video memory used by all layers */
+static atomic_int failed_layers;
+
+static void set_failed(struct layer *l, uint32_t delay)
+{
+	atomic_fetch_add(&failed_layers, (delay != 0) - (l->failed != 0));
+	l->failed = delay;
+}
 
 static long long frame_bytes(const struct layer *l)
 {
 	return (long long)l->w * l->h * gs_get_format_bpp(l->format) / 8;
 }
 
+static gs_texture_t *take_oldest(struct layer *l)
+{
+	gs_texture_t *tex = l->pictures[0].tex;
+	l->count--;
+	memmove(l->pictures, l->pictures + 1, sizeof(*l->pictures) * l->count);
+	return tex;
+}
+
 static void drop_oldest(struct layer *l)
 {
-	gs_texture_destroy(l->frames[0]);
-	l->count--;
-	memmove(l->frames, l->frames + 1, sizeof(*l->frames) * l->count);
+	gs_texture_destroy(take_oldest(l));
 	atomic_fetch_sub(&buffer_bytes, frame_bytes(l));
 }
 
@@ -85,7 +107,7 @@ static void drop_all(struct layer *l)
 {
 	while (l->count)
 		drop_oldest(l);
-	l->failed = false;
+	set_failed(l, 0);
 }
 
 static const char *layer_name(void *unused)
@@ -130,7 +152,7 @@ static void layer_destroy(void *data)
 	if (l->effect)
 		gs_effect_destroy(l->effect);
 	obs_leave_graphics();
-	bfree(l->frames);
+	bfree(l->pictures);
 	bfree(l);
 	atomic_fetch_sub(&layer_count, 1);
 }
@@ -219,32 +241,30 @@ static bool drawing_canvas(uint32_t w, uint32_t h)
 	return true;
 }
 
-/* Append a copy of the canvas as drawn so far, reusing the oldest texture if
- * the buffer is already full. */
-static bool capture(struct layer *l, uint32_t wanted)
+/* Append a copy of the canvas as drawn so far, and let go of pictures older than
+ * the delay. Goes by time, not by count: OBS skips frames when the GPU is busy. */
+static bool capture(struct layer *l, uint32_t delay, uint64_t now)
 {
 	gs_texture_t *rt = gs_get_render_target();
 	gs_zstencil_t *zs = gs_get_zstencil_target();
 	const enum gs_color_space space = gs_get_color_space();
 
-	if (l->capacity < wanted) {
-		l->frames = brealloc(l->frames, sizeof(*l->frames) * wanted);
-		l->capacity = wanted;
-	}
-
-	gs_texture_t *tex;
-	if (l->count >= wanted) {
-		while (l->count > wanted) /* the delay was lowered */
+	set_failed(l, 0);
+	/* Once the second picture is old enough, the first is no longer needed. */
+	const uint64_t interval = obs_get_frame_interval_ns();
+	gs_texture_t *tex = NULL; /* the first one freed is used again */
+	while (l->count > 1 && l->pictures[1].time + delay * interval <= now + interval / 2) {
+		if (tex)
 			drop_oldest(l);
-		tex = l->frames[0];
-		l->count--;
-		memmove(l->frames, l->frames + 1, sizeof(*l->frames) * l->count);
-	} else {
+		else
+			tex = take_oldest(l);
+	}
+	if (!tex) {
 		tex = gs_texture_create(l->w, l->h, l->format, 1, NULL, GS_RENDER_TARGET);
 		if (!tex) {
 			blog(LOG_ERROR, LOG_PREFIX "anti-lag: out of video memory, not delaying");
 			drop_all(l);
-			l->failed = true;
+			set_failed(l, delay);
 			return false;
 		}
 		atomic_fetch_add(&buffer_bytes, frame_bytes(l));
@@ -264,7 +284,11 @@ static bool capture(struct layer *l, uint32_t wanted)
 	gs_projection_pop();
 	gs_viewport_pop();
 
-	l->frames[l->count++] = tex;
+	if (l->count == l->capacity) {
+		l->capacity += 16;
+		l->pictures = brealloc(l->pictures, sizeof(*l->pictures) * l->capacity);
+	}
+	l->pictures[l->count++] = (struct picture){tex, now};
 	return true;
 }
 
@@ -308,17 +332,19 @@ static void layer_render(void *data, gs_effect_t *unused)
 		l->format = format;
 	}
 
+	/* Previews stay live: studio mode's preview shares this layer with the scene
+	 * on air, whose pictures would hide what the user is editing. */
+	if (!drawing_canvas(l->w, l->h))
+		return;
 	/* Once per OBS frame. Until the buffer is full the oldest picture stands still. */
-	if (now != l->last && !l->failed && drawing_canvas(l->w, l->h)) {
-		if (capture(l, delay + 1))
-			l->last = now;
-	}
+	if (now != l->last && l->failed != delay && capture(l, delay, now))
+		l->last = now;
 	if (!l->count)
 		return;
 
 	const enum gs_color_space space = gs_get_color_space();
 	const float multiplier = space == GS_CS_709_SCRGB ? obs_get_video_sdr_white_level() / 80.0f : 1.0f;
-	draw(l, l->frames[0], l->format == GS_RGBA16F, space != GS_CS_SRGB, multiplier);
+	draw(l, l->pictures[0].tex, l->format == GS_RGBA16F, space != GS_CS_SRGB, multiplier);
 }
 
 /* Hidden from the "add source" menu: the plugin adds and removes it itself. */
@@ -430,9 +456,12 @@ static void free_items(struct list *l)
 struct found {
 	double ms;    /* largest lag of the handcams in here, 0 = none */
 	bool visible; /* at least one of them can be seen */
+	bool layer;   /* so can our layer */
 };
 
-/* Look for handcams in a source, including inside groups and nested scenes. */
+/* Look for handcams in a source, including inside groups and nested scenes.
+ * Also takes our layer out of groups (the user may have grouped everything):
+ * it belongs directly in the scene, where update_scene() looks after it. */
 static void find_handcams(obs_source_t *source, bool visible, int depth, struct found *f)
 {
 	const double ms = source_lag(source);
@@ -440,23 +469,27 @@ static void find_handcams(obs_source_t *source, bool visible, int depth, struct 
 		f->ms = fmax(f->ms, ms);
 		f->visible |= visible;
 	}
-	obs_scene_t *scene = obs_scene_from_source(source);
-	if (!scene)
-		scene = obs_group_from_source(source);
+	f->layer |= visible && is_layer(source);
+	obs_scene_t *group = obs_group_from_source(source);
+	obs_scene_t *scene = group ? group : obs_scene_from_source(source);
 	if (!scene || depth > 8)
 		return;
 	struct list items = {0};
 	obs_scene_enum_items(scene, add_item_ref, &items);
-	for (size_t i = 0; i < items.count; i++)
-		find_handcams(obs_sceneitem_get_source(items.items[i]),
-			      visible && obs_sceneitem_visible(items.items[i]), depth + 1, f);
+	for (size_t i = 0; i < items.count; i++) {
+		obs_source_t *child = obs_sceneitem_get_source(items.items[i]);
+		if (group && is_layer(child))
+			obs_sceneitem_remove(items.items[i]);
+		else
+			find_handcams(child, visible && obs_sceneitem_visible(items.items[i]), depth + 1, f);
+	}
 	free_items(&items);
 }
 
 /* ------------------------------------------------------------------------ */
 /* Keeping scenes and audio up to date (UI thread)                          */
 
-static obs_source_t *new_layer(double ms)
+static obs_source_t *new_layer(double ms, bool private_scene)
 {
 	const char *base = obs_module_text("AntiLagLayer");
 	char name[256];
@@ -470,7 +503,8 @@ static obs_source_t *new_layer(double ms)
 	}
 	obs_data_t *s = obs_data_create();
 	obs_data_set_double(s, S_DELAY, ms);
-	obs_source_t *layer = obs_source_create(LAYER_ID, name, s, NULL);
+	obs_source_t *layer = private_scene ? obs_source_create_private(LAYER_ID, name, s)
+					    : obs_source_create(LAYER_ID, name, s, NULL);
 	obs_data_release(s);
 	return layer;
 }
@@ -530,7 +564,7 @@ static void insert_layer(void *param, obs_scene_t *scene)
 static void update_scene(obs_source_t *scene_source, struct list *used)
 {
 	obs_scene_t *scene = obs_scene_from_source(scene_source);
-	if (!scene)
+	if (!scene || obs_source_removed(scene_source))
 		return;
 
 	struct list items = {0}; /* bottom to top */
@@ -570,7 +604,8 @@ static void update_scene(obs_source_t *scene_source, struct list *used)
 		if (layer)
 			obs_sceneitem_remove(layer);
 	} else if (!layer) {
-		struct insert in = {new_layer(cams.ms), obs_sceneitem_get_order_position(lowest), cams.visible};
+		struct insert in = {new_layer(cams.ms, obs_obj_is_private(scene_source)),
+				    obs_sceneitem_get_order_position(lowest), cams.visible};
 		if (in.layer) {
 			obs_scene_atomic_update(scene, insert_layer, &in);
 			list_add(used, in.layer); /* only compared, the scene keeps it alive */
@@ -602,46 +637,59 @@ static void update_scene(obs_source_t *scene_source, struct list *used)
 
 /* Give every audio source the same extra delay as the picture. Positive sync
  * offsets cost OBS nothing: it just mixes the samples in later. */
-static void update_audio(void)
+static void update_audio(double ms)
 {
-	struct list sources = {0};
-	obs_enum_sources(add_source_ref, &sources);
-
-	double ms = 0.0;
-	for (size_t i = 0; i < sources.count; i++) {
-		if (obs_source_active(sources.items[i]))
-			ms = fmax(ms, source_lag(sources.items[i]));
-	}
 	/* Whole milliseconds, which is what OBS's audio settings show. */
 	const int64_t delay = (int64_t)((frames_for(ms) * obs_get_frame_interval_ns() + 500000) / 1000000) * 1000000;
 
+	static uint64_t stepped_at; /* last time a source went to 1 ns, see below */
+	const uint64_t now = os_gettime_ns();
+
+	struct list sources = {0};
+	obs_enum_sources(add_source_ref, &sources);
 	for (size_t i = 0; i < sources.count; i++) {
 		obs_source_t *source = sources.items[i];
 		const uint32_t flags = obs_source_get_output_flags(source);
 		if (!(flags & OBS_SOURCE_AUDIO) || (flags & OBS_SOURCE_COMPOSITE))
 			continue;
 		/* The camera's own microphone stays with the camera. */
-		int64_t wanted = source_lag(source) > 0.0 ? 0 : delay;
+		const int64_t wanted = source_lag(source) > 0.0 ? 0 : delay;
 
 		obs_data_t *priv = obs_source_get_private_settings(source);
-		const int64_t added = obs_data_get_int(priv, P_ADDED);
+		const int64_t saved = obs_data_get_int(priv, P_ADDED);
 		const int64_t current = obs_source_get_sync_offset(source);
+		/* We never leave an offset at exactly 0 (see below), so at 0 nothing
+		 * of it is ours: it's new to us, or the user reset it. */
+		const int64_t user = current ? current - saved : 0;
+		int64_t total = user + wanted;
 		/* OBS ignores a change that starts at exactly 0 while the source is
-		 * playing (obs-source.c, last_sync_offset). So go to 1 ns first; the
-		 * next check, some audio packets later, sets the real value. */
-		if (current == 0 && wanted)
-			wanted = 1;
-		if (added != wanted) {
-			obs_source_set_sync_offset(source, current - added + wanted);
-			if (wanted)
-				obs_data_set_int(priv, P_ADDED, wanted);
-			else
-				obs_data_erase(priv, P_ADDED);
+		 * playing (obs-source.c, last_sync_offset). So go to 1 ns first, and
+		 * on to the real value once some audio has passed. */
+		if (wanted && (!current || !total || (current == 1 && now - stepped_at < STEP_TIME)))
+			total = 1;
+
+		if (total != current) {
+			obs_source_set_sync_offset(source, total);
+			if (total == 1)
+				stepped_at = now;
 		}
+		if (total == user)
+			obs_data_erase(priv, P_ADDED);
+		else if (total - user != saved)
+			obs_data_set_int(priv, P_ADDED, total - user);
 		obs_data_release(priv);
 	}
 	atomic_store(&audio_shifted, delay != 0);
 	free_sources(&sources);
+}
+
+/* The scene on air, or the one being faded in. Release it. */
+static obs_source_t *scene_on_air(void)
+{
+	obs_source_t *transition = obs_get_output_source(0);
+	obs_source_t *scene = transition ? obs_transition_get_active_source(transition) : NULL;
+	obs_source_release(transition);
+	return scene;
 }
 
 static void update_everything(void *unused)
@@ -653,9 +701,25 @@ static void update_everything(void *unused)
 	obs_enum_scenes(add_source_ref, &scenes);
 	for (size_t i = 0; i < scenes.count; i++)
 		update_scene(scenes.items[i], &used);
-	bfree(used.items);
 	free_sources(&scenes);
-	update_audio();
+	bfree(used.items);
+
+	struct found cams = {0};
+	obs_source_t *on_air = scene_on_air();
+	if (on_air) {
+		/* Studio mode airs a private copy of a scene, not listed above. It
+		 * may share its layer with the original, which isn't on the canvas. */
+		if (obs_obj_is_private(on_air)) {
+			struct list own = {0};
+			update_scene(on_air, &own);
+			bfree(own.items);
+		}
+		find_handcams(on_air, true, 0, &cams);
+		obs_source_release(on_air);
+	}
+	/* Sound follows the picture: no delay if there's nothing below the handcam,
+	 * or no video memory for it. */
+	update_audio(cams.visible && cams.layer && !atomic_load(&failed_layers) ? cams.ms : 0.0);
 }
 
 /* Scenes can change in many ways (edits, undo, scripts, websocket clients), so
@@ -694,6 +758,7 @@ void antilag_status(obs_source_t *handcam, obs_data_t *response)
 	obs_data_set_bool(response, "on_air", obs_source_active(handcam));
 	obs_data_set_bool(response, "audio", atomic_load(&audio_shifted));
 	obs_data_set_int(response, "memory", atomic_load(&buffer_bytes));
+	obs_data_set_bool(response, "failed", atomic_load(&failed_layers) != 0);
 }
 
 void antilag_load(void)
