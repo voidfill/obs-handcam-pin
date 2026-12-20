@@ -1,0 +1,81 @@
+// handcam-pin anti-lag: copies the canvas into and out of the delay buffer.
+// The buffer holds sRGB-encoded colors (they fit 8/10 bits without banding);
+// 16-bit canvases hold linear light, so converting happens on the way.
+
+uniform float4x4 ViewProj;
+uniform texture2d image;
+uniform float multiplier;
+
+sampler_state textureSampler {
+	Filter   = Linear;
+	AddressU = Clamp;
+	AddressV = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSDefault(VertData v_in)
+{
+	VertData vert_out;
+	vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	vert_out.uv  = v_in.uv;
+	return vert_out;
+}
+
+float encode_channel(float u)
+{
+	return (u <= 0.0031308) ? (12.92 * u) : (1.055 * pow(u, 1.0 / 2.4) - 0.055);
+}
+
+float decode_channel(float u)
+{
+	return (u <= 0.04045) ? (u / 12.92) : pow((u + 0.055) / 1.055, 2.4);
+}
+
+float4 PSDraw(VertData v_in) : TARGET
+{
+	float4 c = image.Sample(textureSampler, v_in.uv);
+	return float4(c.rgb * multiplier, c.a);
+}
+
+float4 PSEncode(VertData v_in) : TARGET
+{
+	float4 c = saturate(image.Sample(textureSampler, v_in.uv));
+	return float4(encode_channel(c.r), encode_channel(c.g), encode_channel(c.b), c.a);
+}
+
+float4 PSDecode(VertData v_in) : TARGET
+{
+	float4 c = image.Sample(textureSampler, v_in.uv);
+	return float4(float3(decode_channel(c.r), decode_channel(c.g), decode_channel(c.b)) * multiplier, c.a);
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSDraw(v_in);
+	}
+}
+
+technique Encode
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSEncode(v_in);
+	}
+}
+
+technique Decode
+{
+	pass
+	{
+		vertex_shader = VSDefault(v_in);
+		pixel_shader  = PSDecode(v_in);
+	}
+}

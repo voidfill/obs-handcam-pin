@@ -22,7 +22,7 @@ $Version = '@VERSION@'
 $Repo    = '@REPO@'
 $Sha256  = '@SHA256@'
 $MinObs  = 31
-$Files   = @("$Name.dll", "bin\64bit\$Name.dll", 'data\handcam-pin.effect', 'data\editor.html')
+$Files   = @("$Name.dll", "bin\64bit\$Name.dll", 'data\handcam-pin.effect', 'data\antilag.effect', 'data\editor.html')
 $Session = (Get-Process -Id $PID).SessionId
 $PortableRunning = @{}   # lower-cased OBS folders running with --portable
 

@@ -8,7 +8,8 @@
 
 #include <sys/stat.h> /* before util/platform.h (declares os_stat) */
 
-#include <obs-module.h>
+#include "plugin.h"
+
 #include <util/dstr.h>
 #include <util/platform.h>
 #include <stdatomic.h> /* not util/threading.h: it needs MSVC intrinsics on Windows */
@@ -37,15 +38,12 @@ extern char **environ;
 #define PLUGIN_VERSION "0.0.0-dev"
 #endif
 
-#define FILTER_ID "handcam_pin"
-#define LOG_PREFIX "[handcam-pin] "
-
 OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE("handcam-pin", "en-US")
 
 MODULE_EXPORT const char *obs_module_description(void)
 {
-	return "Perspective-correct an angled handcam by pinning four corners.";
+	return "Handcam tools: straighten an angled camera and hide its lag.";
 }
 
 /* Corner order everywhere: TL, TR, BR, BL; each as (x, y). */
@@ -59,6 +57,9 @@ static const char *const corner_labels[NUM_COORDS] = {"TopLeftX",     "TopLeftY"
 						       "BottomLeftX",  "BottomLeftY"};
 
 static const double default_corners[NUM_COORDS] = {0.1, 0.1, 0.9, 0.1, 0.9, 0.9, 0.1, 0.9};
+
+#define CAMERA_FPS_PICTURES 256
+#define CAMERA_FPS_WINDOW 2000000000ULL /* ns */
 
 struct handcam_pin {
 	obs_source_t *source;
@@ -83,6 +84,14 @@ struct handcam_pin {
 	uint32_t raw_sw, raw_sh; /* size of the input it was scaled from */
 	atomic_bool raw_signal; /* set by hp_render after a capture */
 	atomic_bool raw_busy;   /* a vendor request is using the fields above */
+
+	/* Measures hand movement while calibrating, else NULL. Graphics context only. */
+	struct motion *motion;
+
+	/* When the last camera pictures came in (ring). Written by OBS's video
+	 * thread, read by vendor requests. */
+	atomic_ullong pictures[CAMERA_FPS_PICTURES];
+	atomic_uint picture_count;
 };
 
 /* ------------------------------------------------------------------------ */
@@ -194,6 +203,8 @@ static void hp_defaults(obs_data_t *settings)
 	obs_data_set_default_string(settings, "shape", "pad");
 	obs_data_set_default_double(settings, "pad_width", 45.0);
 	obs_data_set_default_double(settings, "pad_height", 40.0);
+	obs_data_set_default_bool(settings, S_LAG_ON, false);
+	obs_data_set_default_double(settings, S_LAG_MS, 100.0);
 }
 
 /* 0.0.x stored an explicit output size in pixels; keep its shape as a ratio. */
@@ -267,6 +278,7 @@ static void hp_update(void *data, obs_data_t *settings)
 	else if (shape && strcmp(shape, "pad") == 0 && isfinite(pw) && isfinite(ph) && pw > 0.0 && ph > 0.0)
 		aspect = fmin(20.0, fmax(0.05, pw / ph));
 	f->aspect = aspect;
+	antilag_poke();
 }
 
 static void *hp_create(obs_data_t *settings, obs_source_t *source)
@@ -300,6 +312,7 @@ static void *hp_create(obs_data_t *settings, obs_source_t *source)
 
 	migrate_settings(settings);
 	hp_update(f, settings);
+	antilag_count_filter(1);
 	return f;
 }
 
@@ -314,8 +327,10 @@ static void hp_destroy(void *data)
 		gs_texrender_destroy(f->raw_tex);
 	if (f->raw_stage)
 		gs_stagesurface_destroy(f->raw_stage);
+	motion_destroy(f->motion);
 	obs_leave_graphics();
 	bfree(f);
+	antilag_count_filter(-1);
 }
 
 static uint32_t hp_get_width(void *data)
@@ -332,11 +347,30 @@ static uint32_t hp_get_height(void *data)
 	return h;
 }
 
-/*
- * Render our input (the source, plus any filters before us) scaled down into
- * raw_tex and queue a GPU->CPU copy. obs_source_skip_video_filter() draws the
- * same input libobs hands us, without our warp.
- */
+/* obs_source_skip_video_filter() draws the same input libobs hands us (the
+ * source, plus any filters before us), without our warp. */
+bool draw_filter_input(obs_source_t *filter, gs_texrender_t *into, uint32_t cx, uint32_t cy)
+{
+	obs_source_t *target = obs_filter_get_target(filter);
+	uint32_t sw = target ? obs_source_get_base_width(target) : 0;
+	uint32_t sh = target ? obs_source_get_base_height(target) : 0;
+
+	gs_texrender_reset(into);
+	if (!sw || !sh || !gs_texrender_begin(into, cx, cy))
+		return false;
+	struct vec4 clear;
+	vec4_zero(&clear);
+	gs_clear(GS_CLEAR_COLOR, &clear, 0.0f, 0);
+	gs_ortho(0.0f, (float)sw, 0.0f, (float)sh, -100.0f, 100.0f);
+	gs_blend_state_push();
+	gs_blend_function(GS_BLEND_ONE, GS_BLEND_ZERO);
+	obs_source_skip_video_filter(filter);
+	gs_blend_state_pop();
+	gs_texrender_end(into);
+	return true;
+}
+
+/* Render our input scaled down into raw_tex and queue a GPU->CPU copy. */
 static void capture_raw_input(struct handcam_pin *f)
 {
 	f->raw_want = false;
@@ -366,18 +400,8 @@ static void capture_raw_input(struct handcam_pin *f)
 	if (!f->raw_stage || !f->raw_tex)
 		return;
 
-	gs_texrender_reset(f->raw_tex);
-	if (!gs_texrender_begin(f->raw_tex, cw, ch))
+	if (!draw_filter_input(f->source, f->raw_tex, cw, ch))
 		return;
-	struct vec4 clear;
-	vec4_zero(&clear);
-	gs_clear(GS_CLEAR_COLOR, &clear, 0.0f, 0);
-	gs_ortho(0.0f, (float)sw, 0.0f, (float)sh, -100.0f, 100.0f);
-	gs_blend_state_push();
-	gs_blend_function(GS_BLEND_ONE, GS_BLEND_ZERO);
-	obs_source_skip_video_filter(f->source); /* draws exactly our input */
-	gs_blend_state_pop();
-	gs_texrender_end(f->raw_tex);
 
 	gs_stage_texture(f->raw_stage, gs_texrender_get_texture(f->raw_tex));
 	f->raw_w = cw;
@@ -385,6 +409,37 @@ static void capture_raw_input(struct handcam_pin *f)
 	f->raw_sw = sw;
 	f->raw_sh = sh;
 	f->raw_done = true;
+}
+
+/* Cameras are asynchronous sources: OBS passes each new picture through here
+ * before drawing it. We only count them, for the editor's fps display. */
+static struct obs_source_frame *hp_filter_video(void *data, struct obs_source_frame *frame)
+{
+	struct handcam_pin *f = data;
+	const uint32_t n = atomic_load(&f->picture_count);
+	atomic_store(&f->pictures[n % CAMERA_FPS_PICTURES], obs_get_video_frame_time());
+	atomic_store(&f->picture_count, n + 1);
+	return frame;
+}
+
+/* Pictures per second over the last moments. */
+static double camera_fps(struct handcam_pin *f)
+{
+	const uint64_t now = obs_get_video_frame_time();
+	const uint32_t count = atomic_load(&f->picture_count);
+	/* One less than the ring holds: the oldest may be overwritten meanwhile. */
+	const uint32_t stored = count < CAMERA_FPS_PICTURES ? count : CAMERA_FPS_PICTURES - 1;
+	uint64_t newest = 0, oldest = 0;
+	uint32_t n = 0;
+	for (; n < stored; n++) {
+		const uint64_t t = atomic_load(&f->pictures[(count - 1 - n) % CAMERA_FPS_PICTURES]);
+		if (t + CAMERA_FPS_WINDOW < now)
+			break;
+		if (!n)
+			newest = t;
+		oldest = t;
+	}
+	return newest > oldest ? (n - 1) * 1e9 / (double)(newest - oldest) : 0.0;
 }
 
 static void hp_render(void *data, gs_effect_t *unused)
@@ -396,6 +451,8 @@ static void hp_render(void *data, gs_effect_t *unused)
 		capture_raw_input(f);
 		atomic_store(&f->raw_signal, true);
 	}
+	if (f->motion)
+		motion_render(f->motion, f->source);
 
 	uint32_t w, h;
 	output_size(f, &w, &h);
@@ -705,6 +762,12 @@ static obs_properties_t *hp_properties(void *data)
 	obs_properties_add_text(editor, "editor_hint", obs_module_text("EditorHint"), OBS_TEXT_INFO);
 	obs_properties_add_group(props, "editor", obs_module_text("Editor"), OBS_GROUP_NORMAL, editor);
 
+	obs_properties_t *lag = obs_properties_create();
+	obs_property_t *ms = obs_properties_add_float_slider(lag, S_LAG_MS, obs_module_text("LagMs"), 0.0, LAG_MAX_MS, 1.0);
+	obs_property_float_set_suffix(ms, " ms");
+	obs_properties_add_text(lag, "lag_hint", obs_module_text("LagHint"), OBS_TEXT_INFO);
+	obs_properties_add_group(props, S_LAG_ON, obs_module_text("AntiLag"), OBS_GROUP_CHECKABLE, lag);
+
 	obs_properties_t *corners = obs_properties_create();
 	for (int i = 0; i < NUM_COORDS; i++)
 		obs_properties_add_float_slider(corners, corner_keys[i], obs_module_text(corner_labels[i]), 0.0, 1.0,
@@ -848,6 +911,31 @@ static bool wait_for_capture(struct handcam_pin *f, uint32_t timeout_ms)
 	return true;
 }
 
+/* The source and filter a request names. Release both; NULL if not ours. */
+static struct handcam_pin *find_filter(obs_data_t *request, obs_source_t **source, obs_source_t **filter)
+{
+	*source = obs_get_source_by_name(obs_data_get_string(request, "source"));
+	*filter = *source ? obs_source_get_filter_by_name(*source, obs_data_get_string(request, "filter")) : NULL;
+	if (*filter && strcmp(obs_source_get_unversioned_id(*filter), FILTER_ID) == 0)
+		return obs_obj_get_data(*filter);
+	return NULL;
+}
+
+/* Run a source's filters when nothing on screen does. The image itself isn't
+ * wanted, so it goes to 2x2 px. Call inside the graphics context. */
+static void render_unseen(obs_source_t *source)
+{
+	gs_texrender_t *sink = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+	if (sink && gs_texrender_begin(sink, 2, 2)) {
+		gs_ortho(0.0f, (float)obs_source_get_width(source), 0.0f, (float)obs_source_get_height(source),
+			 -100.0f, 100.0f);
+		obs_source_video_render(source);
+		gs_texrender_end(sink);
+	}
+	if (sink)
+		gs_texrender_destroy(sink);
+}
+
 static void vendor_get_raw_frame(obs_data_t *request, obs_data_t *response, void *priv)
 {
 	UNUSED_PARAMETER(priv);
@@ -855,12 +943,8 @@ static void vendor_get_raw_frame(obs_data_t *request, obs_data_t *response, void
 	uint8_t *pixels = NULL;
 	uint32_t w = 0, h = 0, sw = 0, sh = 0;
 
-	obs_source_t *source = obs_get_source_by_name(obs_data_get_string(request, "source"));
-	obs_source_t *filter = source ? obs_source_get_filter_by_name(source, obs_data_get_string(request, "filter"))
-				      : NULL;
-	struct handcam_pin *f = NULL;
-	if (filter && strcmp(obs_source_get_unversioned_id(filter), FILTER_ID) == 0)
-		f = obs_obj_get_data(filter);
+	obs_source_t *source, *filter;
+	struct handcam_pin *f = find_filter(request, &source, &filter);
 
 	long long max = obs_data_get_int(request, "max_size");
 	uint32_t ow = source ? obs_source_get_width(source) : 0;
@@ -890,17 +974,10 @@ static void vendor_get_raw_frame(obs_data_t *request, obs_data_t *response, void
 		if (!wait_for_capture(f, 3 * frame_ms)) {
 			/* Nothing is drawing the source (not in any visible scene), so
 			 * the cached filter textures are stale anyway: render it
-			 * ourselves. Only our capture matters; the image goes to 2x2 px. */
+			 * ourselves. */
 			obs_enter_graphics();
 			if (f->raw_want) {
-				gs_texrender_t *sink = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
-				if (sink && gs_texrender_begin(sink, 2, 2)) {
-					gs_ortho(0.0f, (float)ow, 0.0f, (float)oh, -100.0f, 100.0f);
-					obs_source_video_render(source);
-					gs_texrender_end(sink);
-				}
-				if (sink)
-					gs_texrender_destroy(sink);
+				render_unseen(source);
 				gs_flush();
 			}
 			obs_leave_graphics();
@@ -948,7 +1025,150 @@ static void vendor_get_raw_frame(obs_data_t *request, obs_data_t *response, void
 	obs_source_release(source);
 }
 
-/* Register GetRawFrame with obs-websocket (in post_load, as its API requires).
+/* ------------------------------------------------------------------------ */
+/* Anti-lag calibration                                                     */
+/*
+ * We record the mouse and how the hand moves in the camera picture; the editor
+ * page works out the time shift between the two. Where we can't record the mouse
+ * (see mouse.c) the page does, and uses GetTime to line up its clock with ours.
+ *
+ *   GetTime {} -> { ms }
+ *   StartCalibration { source, filter } -> { records_mouse }
+ *   GetCalibration {} -> { mouse_count }          grows while the mouse moves
+ *   StopCalibration {} -> { t0, samples, mouse }  see motion_result(), mouse_result()
+ *
+ * All but GetTime answer { error } if something is wrong.
+ *
+ * One calibration runs at a time. Graphics context only.
+ */
+static struct {
+	obs_source_t *source, *filter; /* strong references while running */
+	struct mouse *mouse;           /* NULL if the page records it */
+	uint64_t deadline;             /* stop by then even if the page is gone */
+} calibration;
+
+static void calibration_end(void)
+{
+	if (!calibration.source)
+		return;
+	struct handcam_pin *f = obs_obj_get_data(calibration.filter);
+	motion_destroy(f->motion);
+	f->motion = NULL;
+	mouse_stop(calibration.mouse);
+	calibration.mouse = NULL;
+	obs_source_dec_showing(calibration.source);
+	obs_source_release(calibration.filter);
+	obs_source_release(calibration.source);
+	calibration.source = calibration.filter = NULL;
+}
+
+/* After each OBS frame. Measuring normally happens in hp_render. */
+static void calibration_frame(void *unused)
+{
+	UNUSED_PARAMETER(unused);
+	if (!calibration.source)
+		return;
+	if (os_gettime_ns() > calibration.deadline || obs_source_removed(calibration.source)) {
+		calibration_end();
+		return;
+	}
+	struct handcam_pin *f = obs_obj_get_data(calibration.filter);
+	if (!motion_is_current(f->motion))
+		render_unseen(calibration.source); /* not in any visible scene */
+}
+
+static void vendor_get_time(obs_data_t *request, obs_data_t *response, void *priv)
+{
+	UNUSED_PARAMETER(request);
+	UNUSED_PARAMETER(priv);
+	obs_data_set_double(response, "ms", (double)os_gettime_ns() / 1e6);
+}
+
+static void vendor_start_calibration(obs_data_t *request, obs_data_t *response, void *priv)
+{
+	UNUSED_PARAMETER(priv);
+	obs_source_t *source, *filter;
+	struct handcam_pin *f = find_filter(request, &source, &filter);
+	if (!f || !obs_source_enabled(filter)) {
+		obs_data_set_string(response, "error", f ? "The Handcam Pin filter is switched off."
+							 : "That source has no Handcam Pin filter by that name.");
+		obs_source_release(filter);
+		obs_source_release(source);
+		return;
+	}
+	obs_source_inc_showing(source); /* some cameras only run while shown */
+	obs_enter_graphics();
+	calibration_end();
+	f->motion = motion_create();
+	calibration.source = source;
+	calibration.filter = filter;
+	calibration.mouse = mouse_start();
+	calibration.deadline = os_gettime_ns() + 30000000000ULL;
+	obs_data_set_bool(response, "records_mouse", calibration.mouse != NULL);
+	obs_leave_graphics();
+}
+
+static void vendor_get_calibration(obs_data_t *request, obs_data_t *response, void *priv)
+{
+	UNUSED_PARAMETER(request);
+	UNUSED_PARAMETER(priv);
+	obs_enter_graphics();
+	if (calibration.source)
+		obs_data_set_int(response, "mouse_count",
+				 calibration.mouse ? (long long)mouse_count(calibration.mouse) : 0);
+	else
+		obs_data_set_string(response, "error", "The calibration is no longer running.");
+	obs_leave_graphics();
+}
+
+static void vendor_stop_calibration(obs_data_t *request, obs_data_t *response, void *priv)
+{
+	UNUSED_PARAMETER(request);
+	UNUSED_PARAMETER(priv);
+	char *samples = NULL, *mouse = NULL;
+	double t0 = 0.0;
+	obs_enter_graphics();
+	if (calibration.source) {
+		struct handcam_pin *f = obs_obj_get_data(calibration.filter);
+		samples = motion_result(f->motion, &t0);
+		if (calibration.mouse)
+			mouse = mouse_result(calibration.mouse, t0);
+		calibration_end();
+	}
+	obs_leave_graphics();
+	if (samples) {
+		obs_data_set_double(response, "t0", t0);
+		obs_data_set_string(response, "samples", samples);
+		if (mouse)
+			obs_data_set_string(response, "mouse", mouse);
+		bfree(samples);
+		bfree(mouse);
+	} else {
+		obs_data_set_string(response, "error", "The calibration is no longer running.");
+	}
+}
+
+/* GetStatus { source, filter } -> { camera_fps, ... }, see also antilag_status().
+ * camera_fps is missing if it can't be told: nothing shows the source, so OBS
+ * isn't taking its pictures, or it isn't a camera. */
+static void vendor_get_status(obs_data_t *request, obs_data_t *response, void *priv)
+{
+	UNUSED_PARAMETER(priv);
+	obs_source_t *source, *filter;
+	struct handcam_pin *f = find_filter(request, &source, &filter);
+	if (f) {
+		antilag_status(source, response);
+		if ((obs_source_get_output_flags(source) & OBS_SOURCE_ASYNC) && obs_source_showing(source) &&
+		    obs_source_enabled(filter))
+			obs_data_set_double(response, "camera_fps", camera_fps(f));
+	} else {
+		obs_data_set_string(response, "error", "That source has no Handcam Pin filter by that name.");
+	}
+	obs_source_release(filter);
+	obs_source_release(source);
+}
+
+/* Register our requests with obs-websocket (in post_load, as its API requires).
  * Never unregistered: obs-websocket drops vendors itself when it unloads, and
  * at our unload it may already be gone. */
 static void register_vendor_requests(void)
@@ -969,19 +1189,30 @@ static void register_vendor_requests(void)
 	void *vendor = calldata_ptr(&cd, "vendor");
 	calldata_free(&cd);
 
-	bool ok = false;
-	if (vendor) {
-		struct ws_request_callback cb = {vendor_get_raw_frame, NULL};
+	static const struct {
+		const char *type;
+		void (*callback)(obs_data_t *request, obs_data_t *response, void *priv);
+	} requests[] = {
+		{"GetRawFrame", vendor_get_raw_frame},
+		{"GetTime", vendor_get_time},
+		{"GetStatus", vendor_get_status},
+		{"StartCalibration", vendor_start_calibration},
+		{"GetCalibration", vendor_get_calibration},
+		{"StopCalibration", vendor_stop_calibration},
+	};
+	bool ok = vendor != NULL;
+	for (size_t i = 0; ok && i < sizeof(requests) / sizeof(requests[0]); i++) {
+		struct ws_request_callback cb = {requests[i].callback, NULL};
 		cd = (calldata_t){0};
 		calldata_set_ptr(&cd, "vendor", vendor);
-		calldata_set_string(&cd, "type", "GetRawFrame");
+		calldata_set_string(&cd, "type", requests[i].type);
 		calldata_set_ptr(&cd, "callback", &cb);
 		proc_handler_call(ws, "vendor_request_register", &cd);
 		ok = calldata_bool(&cd, "success");
 		calldata_free(&cd);
 	}
 	if (!ok)
-		blog(LOG_WARNING, LOG_PREFIX "could not register obs-websocket vendor request");
+		blog(LOG_WARNING, LOG_PREFIX "could not register obs-websocket vendor requests");
 }
 
 /* ------------------------------------------------------------------------ */
@@ -997,6 +1228,7 @@ static struct obs_source_info handcam_pin_filter = {
 	.get_defaults = hp_defaults,
 	.get_properties = hp_properties,
 	.video_render = hp_render,
+	.filter_video = hp_filter_video,
 	.get_width = hp_get_width,
 	.get_height = hp_get_height,
 };
@@ -1004,6 +1236,8 @@ static struct obs_source_info handcam_pin_filter = {
 bool obs_module_load(void)
 {
 	obs_register_source(&handcam_pin_filter);
+	antilag_load();
+	obs_add_main_rendered_callback(calibration_frame, NULL);
 	blog(LOG_INFO, LOG_PREFIX "loaded version %s", PLUGIN_VERSION);
 	return true;
 }
@@ -1020,6 +1254,8 @@ void obs_module_post_load(void)
 
 void obs_module_unload(void)
 {
+	obs_remove_main_rendered_callback(calibration_frame, NULL);
+	antilag_unload();
 	bfree(editor_url);
 	editor_url = NULL;
 }

@@ -6,8 +6,11 @@ EXPORTS
 	bfree
 	blog
 	bmalloc
+	bmemdup
+	brealloc
 	calldata_get_data
 	calldata_set_data
+	dstr_catf
 	dstr_copy
 	dstr_ncat
 	dstr_ncopy
@@ -16,12 +19,30 @@ EXPORTS
 	gs_blend_state_pop
 	gs_blend_state_push
 	gs_clear
+	gs_draw_sprite
 	gs_effect_create_from_file
 	gs_effect_destroy
 	gs_effect_get_param_by_name
+	gs_effect_loop
+	gs_effect_set_float
+	gs_effect_set_texture
 	gs_effect_set_vec3
+	gs_enable_framebuffer_srgb
 	gs_flush
+	gs_framebuffer_srgb_enabled
+	gs_get_color_space
+	gs_get_render_target
+	gs_get_viewport
+	gs_get_zstencil_target
+	gs_matrix_get
+	gs_matrix_identity
+	gs_matrix_pop
+	gs_matrix_push
 	gs_ortho
+	gs_projection_pop
+	gs_projection_push
+	gs_set_render_target_with_color_space
+	gs_set_viewport
 	gs_stage_texture
 	gs_stagesurface_create
 	gs_stagesurface_destroy
@@ -35,6 +56,14 @@ EXPORTS
 	gs_texrender_end
 	gs_texrender_get_texture
 	gs_texrender_reset
+	gs_texture_create
+	gs_texture_destroy
+	gs_texture_get_height
+	gs_texture_get_width
+	gs_viewport_pop
+	gs_viewport_push
+	obs_add_main_rendered_callback
+	obs_add_tick_callback
 	obs_data_create
 	obs_data_create_from_json_file
 	obs_data_erase
@@ -45,6 +74,8 @@ EXPORTS
 	obs_data_get_string
 	obs_data_has_user_value
 	obs_data_release
+	obs_data_set_bool
+	obs_data_set_default_bool
 	obs_data_set_default_double
 	obs_data_set_default_string
 	obs_data_set_double
@@ -52,11 +83,17 @@ EXPORTS
 	obs_data_set_string
 	obs_data_unset_user_value
 	obs_enter_graphics
+	obs_enum_scenes
+	obs_enum_sources
 	obs_filter_get_target
 	obs_find_module_file
 	obs_get_frame_interval_ns
 	obs_get_proc_handler
 	obs_get_source_by_name
+	obs_get_video_frame_time
+	obs_get_video_info
+	obs_get_video_sdr_white_level
+	obs_group_from_source
 	obs_leave_graphics
 	obs_module_get_config_path
 	obs_module_load_locale
@@ -73,18 +110,59 @@ EXPORTS
 	obs_property_list_add_string
 	obs_property_set_modified_callback
 	obs_property_set_visible
+	obs_queue_task
 	obs_register_source_s
+	obs_remove_main_rendered_callback
+	obs_remove_tick_callback
+	obs_scene_add
+	obs_scene_atomic_update
+	obs_scene_enum_items
+	obs_scene_from_source
+	obs_sceneitem_addref
+	obs_sceneitem_get_blending_method
+	obs_sceneitem_get_blending_mode
+	obs_sceneitem_get_crop
+	obs_sceneitem_get_info2
+	obs_sceneitem_get_order_position
+	obs_sceneitem_get_scale_filter
+	obs_sceneitem_get_source
+	obs_sceneitem_locked
+	obs_sceneitem_release
+	obs_sceneitem_remove
+	obs_sceneitem_set_blending_method
+	obs_sceneitem_set_blending_mode
+	obs_sceneitem_set_crop
+	obs_sceneitem_set_info2
+	obs_sceneitem_set_locked
+	obs_sceneitem_set_order_position
+	obs_sceneitem_set_scale_filter
+	obs_sceneitem_set_visible
+	obs_sceneitem_visible
+	obs_source_active
+	obs_source_create
+	obs_source_dec_showing
 	obs_source_enabled
+	obs_source_enum_filters
+	obs_source_filter_count
 	obs_source_get_base_height
 	obs_source_get_base_width
 	obs_source_get_filter_by_name
 	obs_source_get_height
 	obs_source_get_name
+	obs_source_get_output_flags
+	obs_source_get_private_settings
+	obs_source_get_ref
+	obs_source_get_settings
+	obs_source_get_sync_offset
 	obs_source_get_unversioned_id
 	obs_source_get_width
+	obs_source_inc_showing
 	obs_source_process_filter_begin
 	obs_source_process_filter_end
 	obs_source_release
+	obs_source_removed
+	obs_source_set_sync_offset
+	obs_source_showing
 	obs_source_skip_video_filter
 	obs_source_update
 	obs_source_video_render

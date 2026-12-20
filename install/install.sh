@@ -85,7 +85,7 @@ install_linux() {
   rm -rf "${il_dest:?}/$NAME"
   cp -R "$SRC" "$il_dest/"
   chmod 755 "$il_dest/$NAME/$NAME.so" "$il_dest/$NAME/bin/64bit/$NAME.so"
-  for f in "$NAME.so" "bin/64bit/$NAME.so" data/editor.html data/handcam-pin.effect; do
+  for f in "$NAME.so" "bin/64bit/$NAME.so" data/editor.html data/handcam-pin.effect data/antilag.effect; do
     [ -f "$il_dest/$NAME/$f" ] || die "copying to $il_dest failed ($f is missing). Run the command again."
   done
   say "${GRN}Installed for $il_label:${OFF} $il_dest/$NAME"
@@ -128,10 +128,10 @@ main() {
   # Check every file before touching anything.
   if [ "$OS" = macos ]; then
     SRC=$TMP/unpacked/$NAME.plugin
-    set -- "Contents/MacOS/$NAME" Contents/Resources/editor.html Contents/Resources/handcam-pin.effect
+    set -- "Contents/MacOS/$NAME" Contents/Resources/editor.html Contents/Resources/handcam-pin.effect Contents/Resources/antilag.effect
   else
     SRC=$TMP/unpacked/$NAME
-    set -- "$NAME.so" "bin/64bit/$NAME.so" data/editor.html data/handcam-pin.effect
+    set -- "$NAME.so" "bin/64bit/$NAME.so" data/editor.html data/handcam-pin.effect data/antilag.effect
   fi
   for f in "$@"; do
     [ -f "$SRC/$f" ] || die "$zip is not a Handcam Pin $OS release zip, or one too old for this installer."
@@ -151,7 +151,7 @@ main() {
     rm -rf "${dest:?}/$NAME.plugin"
     cp -R "$SRC" "$dest/"
     xattr -dr com.apple.quarantine "$dest/$NAME.plugin" 2>/dev/null || true
-    for f in "Contents/MacOS/$NAME" Contents/Resources/editor.html Contents/Resources/handcam-pin.effect; do
+    for f in "Contents/MacOS/$NAME" Contents/Resources/editor.html Contents/Resources/handcam-pin.effect Contents/Resources/antilag.effect; do
       [ -f "$dest/$NAME.plugin/$f" ] || die "copying to $dest failed ($f is missing). Run the command again."
     done
     say "${GRN}Installed:${OFF} $dest/$NAME.plugin"
