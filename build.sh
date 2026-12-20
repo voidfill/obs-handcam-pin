@@ -31,7 +31,7 @@ mkdir -p "$BUILD" "$DIST"
 
 CFLAGS=(-std=c11 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers
         -Ivendor/libobs "-DPLUGIN_VERSION=\"$VERSION\"")
-DATA_FILES=(data/handcam-pin.effect data/editor.html data/locale)
+DATA_FILES=(data/handcam-pin.effect data/antilag.effect data/editor.html data/locale)
 
 # Windows and Linux: one plugin folder that both OBS plugin layouts accept.
 #   <name>/<name>.dll|.so          OBS 33+ ("plugins/<module>/<module>.dll")
@@ -58,7 +58,7 @@ linux)
   CC="${CC:-cc}"
   # Undefined libobs symbols are resolved by OBS when it dlopen()s the plugin.
   "$CC" "${CFLAGS[@]}" -fPIC -fvisibility=hidden -shared -s \
-    -o "$BUILD/$NAME.so" "src/$NAME.c" -lm
+    -o "$BUILD/$NAME.so" src/*.c -lm
   STAGE="$DIST/stage"; PKG="$STAGE/$NAME"
   stage_dual_layout "$BUILD/$NAME.so"
   ;;
@@ -67,7 +67,7 @@ macos)
   ARCHS="${ARCHS:-arm64 x86_64}"
   ARCH_FLAGS=(); for a in $ARCHS; do ARCH_FLAGS+=(-arch "$a"); done
   "$CC" "${CFLAGS[@]}" "${ARCH_FLAGS[@]}" -mmacosx-version-min=11.0 -fvisibility=hidden \
-    -bundle -undefined dynamic_lookup -o "$BUILD/$NAME" "src/$NAME.c"
+    -bundle -undefined dynamic_lookup -o "$BUILD/$NAME" src/*.c
   STAGE="$DIST/stage"; B="$STAGE/$NAME.plugin/Contents"
   mkdir -p "$B/MacOS" "$B/Resources"
   cp "$BUILD/$NAME" "$B/MacOS/$NAME"
@@ -80,7 +80,7 @@ windows)
   # Import library for obs.dll from the list of functions we call.
   "$ZIG" dlltool -m i386:x86-64 -d windows/obs.def -l "$BUILD/obs.lib"
   "$ZIG" cc -target x86_64-windows-gnu "${CFLAGS[@]}" -shared -s \
-    -o "$BUILD/$NAME.dll" "src/$NAME.c" "$BUILD/obs.lib" -lshell32
+    -o "$BUILD/$NAME.dll" src/*.c "$BUILD/obs.lib" -lshell32
   # Same layout as Linux: goes into C:\ProgramData\obs-studio\plugins (no admin).
   STAGE="$DIST/stage"; PKG="$STAGE/$NAME"
   stage_dual_layout "$BUILD/$NAME.dll"

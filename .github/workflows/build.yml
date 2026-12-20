@@ -94,7 +94,7 @@ jobs:
           $env:HANDCAM_PIN_ZIP = (Resolve-Path dist\*.zip).Path
           Get-Content install\install.ps1 -Raw | Invoke-Expression
           $p = "$env:ProgramData\obs-studio\plugins\handcam-pin"
-          foreach ($f in 'handcam-pin.dll', 'bin\64bit\handcam-pin.dll', 'data\editor.html', 'data\handcam-pin.effect') {
+          foreach ($f in 'handcam-pin.dll', 'bin\64bit\handcam-pin.dll', 'data\editor.html', 'data\handcam-pin.effect', 'data\antilag.effect') {
             if (-not (Test-Path (Join-Path $p $f))) { Write-Error "missing $f"; exit 1 }
           }
 

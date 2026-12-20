@@ -22,7 +22,7 @@ $Version = '@VERSION@'
 $Repo    = '@REPO@'
 $Sha256  = '@SHA256@'
 $MinObs  = 31
-$Files   = @("$Name.dll", "bin\64bit\$Name.dll", 'data\handcam-pin.effect', 'data\editor.html')
+$Files   = @("$Name.dll", "bin\64bit\$Name.dll", 'data\handcam-pin.effect', 'data\antilag.effect', 'data\editor.html')
 $Session = (Get-Process -Id $PID).SessionId
 $PortableRunning = @{}   # lower-cased OBS folders running with --portable
 
@@ -238,7 +238,7 @@ function Install-HandcamPin {
     Say '  3. Tools > WebSocket Server Settings > tick "Enable WebSocket server".'
     Say '  4. In the filter, click "Open editor" and drag the corners onto your mousepad.'
     Say ''
-    Say 'To update later, run the same command again. To uninstall, delete the folder above.'
+    Say 'To update later, run the same command again. To uninstall, switch Anti-lag off in OBS, then delete the folder above.'
 }
 
 try {

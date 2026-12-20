@@ -1,11 +1,14 @@
 # Handcam Pin
 
-An OBS Studio video filter that perspective-corrects an angled webcam, such as a
-"handcam" filming your mouse from the side. Mounting the camera at a steep angle
-keeps your monitor from blocking its view of the mousepad, and the filter turns
-that skewed picture back into a straight-on one. You drag four corners onto your
-mousepad in a small browser editor, and the filter warps that area so it fills the
-output.
+An OBS Studio plugin for handcams (a webcam filming your mouse hand). It does two
+things:
+
+- **Pin** straightens an angled camera. Mounting it at a steep angle keeps your
+  monitor from blocking its view of the mousepad. You drag four corners onto your
+  mousepad in a small browser editor, and that area is warped to fill the output.
+- **[Anti-lag](#anti-lag)** hides the camera's delay. Webcams arrive late, so your
+  hand trails the game. Anti-lag shows the game and plays the sound later by the same
+  time, and measures how late your camera is for you.
 
 ![The editor: corners pinned onto a mousepad filmed at a steep angle in the live raw camera view (left), the straightened output (right)](docs/editor.jpg)
 
@@ -58,8 +61,9 @@ Then start OBS and continue with [Usage](#usage). In the OBS log you should see
 `[handcam-pin] loaded version …`.
 
 **Updating:** run the same command again. Your corners and shape are stored in
-your OBS scene collection, so they're kept. **Uninstalling:** delete the folder the
-installer printed.
+your OBS scene collection, so they're kept. **Uninstalling:** switch
+[Anti-lag](#anti-lag) off if you use it (see there for why), close OBS and delete the
+folder the installer printed.
 
 <details><summary>Manual install from the zip</summary>
 
@@ -145,6 +149,8 @@ source in your scene. To keep its box fixed, right-click the source in the scene
 | Reset | Back to the default 10 % inset |
 | Shape | *Mousepad size* (width × height), *Square* or *Same as camera* |
 | Camera settings | Opens the source's OBS properties (focus, exposure etc. are under *Configure Video* on Windows) |
+| fps counter | Pictures the camera really sends per second. Yellow or red means too few, click it for advice |
+| Anti-lag, −, +, Calibrate | See [Anti-lag](#anti-lag) |
 | grid / preview | Toggle the perspective grid and the live output pane |
 | live | Keep the raw camera view updating. Turn it off to freeze it; *Grab frame* then takes a sharp still (up to 1920 px) |
 
@@ -157,18 +163,61 @@ the editor within about half a second.
 `plugin_config/handcam-pin/` folder with obs-websocket's port and password filled
 in. *Open editor* and the *Dock URL* use that copy, so a password change is picked
 up after the next OBS start. If the editor can't connect, it tells you to enable the
-WebSocket server and retries until you do. To connect to OBS on another computer,
-open the editor's *Connection* section and enter its address and password.
+WebSocket server and retries until you do.
+
+**If the editor takes 20 seconds to connect after OBS starts,** Windows is looking for a
+network proxy first, which holds up every connection of OBS's built-in browser, even to
+the same PC. Turn off *Windows Settings → Network & internet → Proxy → Automatically
+detect settings* (unless your network needs it) and it connects at once.
+
+To connect to OBS on another computer, open the editor's *Connection* section and enter
+its address and password.
 
 You can pass settings in the URL, for example
 `editor.html?host=127.0.0.1&port=4455&source=Webcam&filter=Handcam%20Pin`.
 Connection settings (including the password, unless you untick *remember*) are
 kept in the browser's local storage.
 
+## Anti-lag
+
+In the editor, press **Calibrate**, then **Start**, and move your mouse around in view
+of the camera for about 7 seconds. That measures how late your camera is and switches
+anti-lag on. From then on everything below the handcam in the source list, and all
+sound, comes later by that time, so your hand and the game line up.
+
+- **Fine-tune with − and +**, one frame at a time: + if your hand still trails the game,
+  − if it leads. Calibrating compares your hand with the mouse itself, not with the
+  game, so games that react slowly may need a frame or two less.
+- **No calibration needed:** you can also tick *Anti-lag* and type the delay in ms
+  (up to 1000).
+- **Nothing to set up in your scenes.** The plugin adds a *Handcam Anti-lag* item right
+  below the handcam in every scene that shows it, and removes it when you switch
+  anti-lag off. Whatever you put above it (alerts, a frame around the handcam) stays
+  live. Scenes without the handcam aren't delayed.
+- **Sound** is delayed through OBS's own *Sync Offset* (*Advanced Audio Properties*), on
+  top of any offset you set yourself. The camera's own microphone is left alone.
+- **Your stream, recordings and replays are delayed, the game you play is not.**
+- **In Studio Mode** only the program is delayed. The preview stays live, so you can edit
+  the scene as usual.
+- **Cost:** one copy in and one copy out per frame on the graphics card, plus video
+  memory for the waiting frames. At 1080p60 that's about 8 MB per frame: 58 MB for
+  100 ms. The editor shows the current amount.
+
+**Switch anti-lag off before you uninstall the plugin.** Otherwise the sound keeps its
+extra sync offset until you reset it in *Advanced Audio Properties*.
+
+**A slower camera is a later camera.** In dim light, many webcams expose for longer and
+send only 10–15 pictures a second, whatever OBS says. More light, or a shorter manual
+exposure (*Camera settings* → *Configure Video*), makes the picture smoother and less
+late. The fps counter next to *Camera settings* shows what the camera really sends, in
+yellow below 27 and red below 18. Click it for advice, and calibrate again after changing
+the camera.
+
 ## Filter settings
 
 | Setting | Meaning |
 | --- | --- |
+| `lag_on`, `lag_ms` | Anti-lag on/off and the delay in milliseconds (0–1000, rounded to whole frames). |
 | `tl_x` … `bl_y` | The four corners in normalized source coordinates (0–1, origin top-left). Default: 10 % inset. |
 | `shape` | `pad` (default): use the mousepad size below. `square`: 1:1. `source`: same ratio as the camera. |
 | `pad_width`, `pad_height` | Real mousepad size, labelled cm. Only the ratio matters, so mm or inches work too. Default: 45 × 40. |
@@ -219,10 +268,19 @@ checksums filled in. Both scripts also install a local zip if you set
   a corner, so the magnifier stays sharp). The filter stays on the whole time, so
   your stream doesn't flicker. Against an older plugin the editor falls back to a
   still taken by briefly switching the filter off.
+- **How anti-lag works.** OBS draws a scene from bottom to top, so an item right below the
+  handcam sees everything under it as one finished picture. It keeps the last few of
+  those in video memory and paints the oldest one back; the handcam is then drawn on
+  top, live. The cost doesn't depend on how many sources you have.
+- **How calibrating works.** The plugin measures how the picture moves in a tiny copy of
+  the camera image and records the mouse at the same time (on Linux and macOS the editor
+  page records the mouse). The editor then slides one over the other until they fit. It
+  works with any camera angle, because only the timing counts. Nothing is measured or
+  recorded outside those few seconds.
 - **An idle editor costs nothing.** Both live panes stop polling OBS after a minute
   without mouse or keyboard activity in the editor (handy when it stays open as a
   dock while you stream) and resume as soon as you move the mouse over it. With
-  the editor closed, the plugin does no extra work at all.
+  the editor closed and anti-lag off, the plugin only does the warp.
 
 ## License
 

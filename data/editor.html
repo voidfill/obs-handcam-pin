@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Handcam Pin Editor</title>
+<title>Handcam Pin</title>
 <style>
   :root {
     --bg: #1e1f24; --panel: #2a2c33; --line: #3a3d46; --text: #e6e7ea; --muted: #9aa0ab;
@@ -36,7 +36,7 @@
   #status.err::before { background: var(--warn); }
   #status.busy::before { background: var(--handle); }
   details summary { cursor: pointer; color: var(--muted); }
-  #stage { flex: 1 1 auto; min-height: 200px; display: flex; flex-direction: row; overflow: hidden; }
+  #stage { position: relative; flex: 1 1 auto; min-height: 200px; display: flex; flex-direction: row; overflow: hidden; }
   #stage.stacked { flex-direction: column; }
   .pane { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
   #editPane { flex: 3 1 0; }
@@ -47,10 +47,25 @@
     background: rgba(0,0,0,0.55); color: var(--muted); pointer-events: none; }
   .paneLabel.live::before { content: "● "; color: var(--warn); }
   canvas { display: block; width: 100%; height: 100%; touch-action: none; outline: none; cursor: crosshair; }
-  #msg { position: absolute; left: 0; right: 0; bottom: 8px; text-align: center; pointer-events: none; color: var(--muted); }
+  #msg { position: absolute; left: 8px; right: 8px; bottom: 8px; width: fit-content; max-width: 46em; margin: 0 auto; padding: 3px 8px;
+    border-radius: 4px; background: rgba(20,21,26,0.85); text-align: center; pointer-events: none; color: var(--muted); }
+  #msg:empty { display: none; }
   #msg.warn { color: var(--warn); }
   #readout { font: 12px ui-monospace, Consolas, monospace; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 2px; }
+  #fps { background: none; border-color: transparent; color: var(--ok); font-variant-numeric: tabular-nums; }
+  #fps:hover { border-color: currentColor; }
+  #fps.low { color: var(--handle); }
+  #fps.bad { color: var(--warn); }
+  #lagInfo { color: var(--muted); }
+  #lagInfo.warn { color: var(--warn); }
+  .square { width: 26px; padding: 4px 0; }
+  #calib { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center;
+    padding: 12px; background: rgba(20,21,26,0.92); overflow: auto; }
+  #calib > div { max-width: 30em; margin: auto; text-align: center; font-size: 14px; }
+  #calib h2 { margin: 0 0 8px; font-size: 18px; }
+  #calib p { margin: 0 0 14px; white-space: pre-line; }
+  #calib progress { width: 100%; height: 14px; margin-bottom: 14px; accent-color: var(--accent); }
   .hidden { display: none !important; }
 </style>
 </head>
@@ -73,6 +88,7 @@
   <button id="addBtn" class="hidden" title="Add a Handcam Pin filter to this source">Add filter</button>
   <button id="grabBtn" class="primary hidden" disabled title="Take one sharp still of the camera (up to 1920 px)">Grab frame</button>
   <button id="camBtn" disabled title="Open this source's properties in OBS (focus, exposure etc. are under Configure Video)">Camera settings</button>
+  <button id="fps" class="hidden"></button>
 </header>
 
 <div id="stage">
@@ -85,6 +101,24 @@
     <img id="preview" alt="">
     <div id="previewLabel" class="paneLabel">Output preview</div>
   </div>
+  <div id="calib" class="hidden"><div>
+    <h2 id="calTitle"></h2>
+    <p id="calText"></p>
+    <progress id="calBar" max="1" value="0"></progress>
+    <button id="calGo" class="primary"></button>
+    <button id="calClose"></button>
+  </div></div>
+</div>
+
+<div id="lagBar" class="bar bottom hidden">
+  <label title="Cameras arrive late, so your hand trails the game. Anti-lag shows everything below the handcam, and plays all audio, later by the same time."><input id="lagOn" type="checkbox"> <b>Anti-lag</b></label>
+  <span id="lagFields">
+    <button id="lagLess" class="square" title="One frame less (your hand leads the game)">−</button>
+    <input id="lagMs" class="num" type="number" min="0" max="1000" step="1" title="How late the camera is"> ms
+    <button id="lagMore" class="square" title="One frame more (your hand trails the game)">+</button>
+  </span>
+  <button id="calBtn" title="Measure how late your camera is, using your mouse">Calibrate</button>
+  <span id="lagInfo"></span>
 </div>
 
 <div class="bar bottom">
@@ -113,10 +147,12 @@
 "use strict";
 /* ======================================================================
    Handcam Pin editor. Talks obs-websocket v5 and writes the filter's
-   eight corner settings (tl_x ... bl_y). The plugin does the math.
+   settings: eight corners (tl_x ... bl_y), output shape and anti-lag.
+   The plugin does the math.
    ====================================================================== */
 
 const FILTER_KIND = "handcam_pin";
+const LAYER_KIND = "handcam_antilag_layer"; // the plugin's own anti-lag item
 const KEYS = ["tl_x", "tl_y", "tr_x", "tr_y", "br_x", "br_y", "bl_x", "bl_y"];
 const DEFAULTS = [0.1, 0.1, 0.9, 0.1, 0.9, 0.9, 0.1, 0.9];
 const LABELS = ["TL", "TR", "BR", "BL"];
@@ -180,12 +216,14 @@ class Obs {
   constructor() { this.ws = null; this.pending = new Map(); this.seq = 0; this.onclose = null; this.onevent = null; }
   connect(url, password) {
     return new Promise((resolve, reject) => {
+      let timeout = null;
       let ws;
       try { ws = new WebSocket(url, "obswebsocket.json"); } catch (e) { reject(e); return; }
       this.ws = ws;
       let identified = false;
       // A socket that opens but never completes the handshake would hang forever.
-      const timeout = setTimeout(() => { if (!identified) { reject(new Error("OBS didn't answer")); ws.close(); } }, 5000);
+      // (Not timed before it opens: see SLOW_MSG, starting over wouldn't help.)
+      ws.onopen = () => { timeout = setTimeout(() => { reject(new Error("OBS didn't answer")); ws.close(); }, 5000); };
       ws.onmessage = (ev) => {
         let msg; try { msg = JSON.parse(ev.data); } catch { return; }
         const d = msg.d || {};
@@ -206,7 +244,10 @@ class Obs {
           if (!p) return;
           this.pending.delete(d.requestId);
           if (d.requestStatus && d.requestStatus.result) p.resolve(d.responseData || {});
-          else p.reject(new Error(`${d.requestType}: ${(d.requestStatus && d.requestStatus.comment) || "failed (code " + (d.requestStatus && d.requestStatus.code) + ")"}`));
+          else {
+            const st = d.requestStatus || {};
+            p.reject(Object.assign(new Error(`${d.requestType}: ${st.comment || "failed (code " + st.code + ")"}`), { code: st.code }));
+          }
         }
       };
       ws.onerror = () => { if (!identified) reject(new Error("cannot reach obs-websocket at " + url)); };
@@ -527,7 +568,8 @@ function refreshSources(pref) {
     const { inputs } = await obs.call("GetInputList");
     const entries = [];
     await Promise.all(inputs.map(async (inp) => {
-      if (AUDIO_KIND.test(inp.unversionedInputKind || inp.inputKind || "")) return;
+      const kind = inp.unversionedInputKind || inp.inputKind || "";
+      if (AUDIO_KIND.test(kind) || kind === LAYER_KIND) return;
       let pins = [];
       try {
         const { filters } = await obs.call("GetSourceFilterList", { sourceName: inp.inputName });
@@ -572,6 +614,7 @@ async function selectEntry(e) {
   $("addBtn").classList.toggle("hidden", !e || !!e.filter);
   if (!e || !e.filter) {
     target = null; img = null;
+    showLagBar(); showFps();
     $("rawLabel").textContent = "Raw input"; $("rawLabel").classList.remove("live");
     $("preview").removeAttribute("src");
     setMsg(e ? `"${e.source}" has no Handcam Pin filter yet — press "Add filter".` : "No video sources in OBS.", true);
@@ -579,7 +622,7 @@ async function selectEntry(e) {
     return;
   }
   const changed = !target || target.source !== e.source || target.filter !== e.filter;
-  target = { source: e.source, filter: e.filter };
+  if (changed) target = { source: e.source, filter: e.filter }; // else keep it: "target === t" tells others nothing changed
   store.set("source", e.source); store.set("filter", e.filter);
   if (changed) {
     const t = target;
@@ -626,13 +669,22 @@ function onObsEvent(type, d) {
 
 // Corners changed in OBS (sliders, Rotate/Mirror/Reset in the filter dialog):
 // follow them, unless we're editing or it could be an echo of our own push.
-const editingNow = () => drag || inflight || dirty || grabbing || shapeTimer || performance.now() - lastPush < 400;
+const editingNow = () => drag || inflight || dirty || grabbing || shapeTimer || lagTimer || calRun || performance.now() - lastPush < 400;
 function adoptRemoteSettings(settings, issuedAt) {
   if (editingNow() || issuedAt < lastPush) return;
   const s = Object.assign({}, defaultsCache || {}, settings);
   const next = KEYS.map((k, i) => (typeof s[k] === "number" ? s[k] : corners[i]));
   if (next.some((v, i) => Math.abs(v - corners[i]) > 1e-6)) { corners = next; draw(); }
   showShape(s);
+  showLag(s);
+}
+async function pushSettings(filterSettings) {
+  if (!target || !obs.connected) return;
+  lastPush = performance.now();
+  try {
+    await obs.call("SetSourceFilterSettings", { sourceName: target.source, filterName: target.filter, filterSettings, overlay: true });
+  } catch (e) { setMsg(e.message, true); }
+  finally { lastPush = performance.now(); }
 }
 
 /* ---------------- output shape (mousepad ratio / square / camera) ---------------- */
@@ -651,20 +703,252 @@ function onShapeInput() {
 }
 async function pushShape() {
   shapeTimer = null;
-  if (!target || !obs.connected) return;
   const filterSettings = { shape: $("shape").value };
   const w = parseFloat($("padW").value), h = parseFloat($("padH").value);
   if (w > 0) filterSettings.pad_width = w;
   if (h > 0) filterSettings.pad_height = h;
-  lastPush = performance.now();
-  try {
-    await obs.call("SetSourceFilterSettings", { sourceName: target.source, filterName: target.filter, filterSettings, overlay: true });
-  } catch (e) { setMsg(e.message, true); }
-  finally { lastPush = performance.now(); }
+  await pushSettings(filterSettings);
 }
 $("shape").onchange = onShapeInput;
 $("padW").oninput = onShapeInput;
 $("padH").oninput = onShapeInput;
+
+/* ---------------- anti-lag ----------------
+   Two filter settings; the plugin does the rest (it puts its delay layer under
+   the handcam in every scene and shifts the audio). */
+const lag = { supported: false, frameMs: 1000 / 60, status: null, empty: 0 };
+let lagTimer = null;
+
+function showLag(s) {
+  if (typeof s.lag_on === "boolean") $("lagOn").checked = s.lag_on;
+  if (typeof s.lag_ms === "number" && document.activeElement !== $("lagMs")) $("lagMs").value = Math.round(s.lag_ms);
+  if (typeof s.lag_ms === "number") lag.ms = s.lag_ms;
+  showLagBar();
+}
+function showLagBar() {
+  $("lagBar").classList.toggle("hidden", !lag.supported || !target || !obs.connected);
+  const on = $("lagOn").checked, st = lag.status, frames = Math.round(lag.ms / lag.frameMs);
+  $("lagFields").classList.toggle("hidden", !on);
+  let text = "Hand trailing the game? This delays the game and sound to match your camera.", warn = false;
+  if (on && !frames) text = "No delay set: press Calibrate.";
+  else if (on && st && !st.on_air) text = "Waiting: this handcam isn't on screen right now.";
+  else if (on && st && st.failed) { text = "Nothing is delayed: not enough video memory. Try a shorter delay."; warn = true; }
+  else if (on && lag.empty > 1) { text = "Nothing to delay: put the game below the handcam in OBS's source list, not in the same group."; warn = true; }
+  else if (on) text = `Game and sound ${frames} frame${frames === 1 ? "" : "s"} later` + (st && st.memory ? ` · ${Math.round(st.memory / 1e6)} MB video memory` : "");
+  $("lagInfo").textContent = text;
+  $("lagInfo").classList.toggle("warn", warn);
+}
+async function fetchStatus() {
+  const t = target;
+  if (!t) return;
+  try {
+    const st = await vendor("GetStatus", { source: t.source, filter: t.filter });
+    if (target !== t) return;
+    showFps(st.camera_fps);
+    lag.supported = true; lag.status = st; lag.frameMs = st.frame_ms || lag.frameMs;
+    // Right after switching on, the buffer is still empty: only report it if it stays so.
+    lag.empty = st.on_air && st.frames && !st.memory ? lag.empty + 1 : 0;
+  } catch (e) { if (isUnknownRequest(e)) lag.supported = false; } // older plugin: no bar
+  if (!lagTimer) showLagBar();
+}
+// Pictures the camera really sends, which can be far fewer than it's set to.
+function showFps(fps) {
+  const b = $("fps"), level = fps < 18 ? "bad" : fps < 27 ? "low" : "";
+  b.className = fps >= 0 && obs.connected ? level : "hidden"; // unknown while OBS isn't showing the camera
+  b.textContent = `${level ? "⚠ " : ""}${Math.round(fps)} fps`;
+  b.title = `The camera sends ${Math.round(fps)} pictures a second.` + (level
+    ? " That's low, so your hand looks choppy and arrives later. Usually it's auto exposure in dim light: add light, or turn auto exposure off and set a shorter exposure in Camera settings → Configure Video. Also check the resolution and fps set there."
+    : "");
+}
+let fpsHelp = "";
+$("fps").onclick = () => { // a second click hides it again
+  const open = fpsHelp && $("msg").textContent === fpsHelp;
+  fpsHelp = open ? "" : $("fps").title;
+  setMsg(fpsHelp, !!$("fps").className);
+};
+// Only the newest value is sent, so holding + doesn't flood OBS.
+function setLag(on, ms) {
+  lag.ms = Math.min(1000, Math.max(0, ms));
+  $("lagOn").checked = on;
+  if (document.activeElement !== $("lagMs")) $("lagMs").value = Math.round(lag.ms);
+  showLagBar();
+  clearTimeout(lagTimer);
+  lagTimer = setTimeout(() => { lagTimer = null; pushSettings({ lag_on: on, lag_ms: lag.ms }); }, 120);
+}
+const nudgeLag = (n) => setLag(true, (Math.round(lag.ms / lag.frameMs) + n) * lag.frameMs);
+$("lagOn").onchange = () => setLag($("lagOn").checked, lag.ms);
+$("lagMs").oninput = () => { const v = parseFloat($("lagMs").value); if (v >= 0) setLag(true, v); };
+$("lagMs").onblur = () => { $("lagMs").value = Math.round(lag.ms); };
+$("lagLess").onclick = () => nudgeLag(-1);
+$("lagMore").onclick = () => nudgeLag(1);
+
+/* ---------------- anti-lag calibration ----------------
+   The plugin records how the hand moves in the camera picture and, on Windows,
+   the mouse; elsewhere this page records the mouse. Sliding one over the other
+   until they fit best gives the lag. */
+const CAL_MAX_LAG = 1000;  // ms, same as the plugin's LAG_MAX_MS
+const CAL_MOVING = 7000;   // ms of actual mouse movement to collect
+const CAL_GIVE_UP = 27000; // ms; the plugin stops measuring after 30 s
+let calRun = null;         // { mouse: [[t, x, y]], cancelled }
+
+function calPage(title, text, go, close, progress) {
+  $("calTitle").textContent = title; $("calText").textContent = text;
+  $("calGo").textContent = go || ""; $("calGo").classList.toggle("hidden", !go);
+  $("calClose").textContent = close || ""; $("calClose").classList.toggle("hidden", !close);
+  $("calBar").classList.toggle("hidden", !progress);
+  $("calib").classList.remove("hidden");
+}
+$("calBtn").onclick = () => calPage("How late is your camera?",
+  "Put your mouse where the camera sees it and press Start. Then move it around in big, random strokes, left, right, up and down, until the bar is full (about 7 seconds).",
+  "Start", "Cancel");
+$("calClose").onclick = () => { if (calRun) calRun.cancelled = true; $("calib").classList.add("hidden"); };
+$("calGo").onclick = () => calibrate();
+window.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && calRun) calRun.cancelled = true; });
+document.addEventListener("pointerlockchange", () => { if (calRun && calRun.locked && !document.pointerLockElement) calRun.cancelled = true; });
+
+function addMouse(list, t, x, y) {
+  const last = list[list.length - 1];
+  // A resting mouse sends nothing: note that it stood still until just now.
+  if (last && t - last[0] > 30) list.push([t - 8, last[1], last[2]]);
+  if (last && t <= last[0]) { last[1] = x; last[2] = y; } else list.push([t, x, y]);
+}
+window.addEventListener("pointermove", (ev) => {
+  if (!calRun) return;
+  // Coalesced events are the mouse's own reports, finer than one per drawn frame.
+  let list = ev.getCoalescedEvents ? ev.getCoalescedEvents() : [];
+  if (!list.length) list = [ev];
+  for (const e of list) {
+    calRun.x += e.movementX; calRun.y += e.movementY;
+    addMouse(calRun.mouse, e.timeStamp, calRun.x, calRun.y);
+  }
+}, { passive: true });
+
+// Offset from this page's clock to the plugin's: the quickest of many round
+// trips is the one that says most exactly when the plugin looked at its clock.
+async function syncClock() {
+  let best = Infinity, offset = 0;
+  for (let i = 0; i < 40; i++) {
+    const a = performance.now(), { ms } = await vendor("GetTime"), b = performance.now();
+    if (b - a < best) { best = b - a; offset = ms - (a + b) / 2; }
+  }
+  return offset;
+}
+
+// mouse: [[t, x, y]], cam: [[t, dx, dy]] once per OBS frame, same clock.
+// For every possible lag, fit the camera's motion to the mouse's (any rotation,
+// mirroring or scale) and see how much of it that explains.
+function findLag(mouse, cam, frameMs) {
+  const STEP = 2;
+  let hint = 0;
+  const at = (t) => {
+    while (hint > 0 && mouse[hint][0] > t) hint--;
+    while (hint < mouse.length - 2 && mouse[hint + 1][0] <= t) hint++;
+    const a = mouse[hint], b = mouse[hint + 1];
+    const f = Math.min(1, Math.max(0, (t - a[0]) / (b[0] - a[0])));
+    return [a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+  };
+  // The camera repeats pictures, so its motion comes in jumps: smooth both alike.
+  const sigma = 42 / frameMs, R = Math.ceil(3.5 * sigma), kernel = [];
+  for (let i = -R; i <= R; i++) kernel.push(Math.exp(-i * i / (2 * sigma * sigma)));
+  const smooth = (v) => v.map((_, i) => {
+    let x = 0, y = 0;
+    for (let j = -R; j <= R; j++) {
+      const q = v[Math.min(v.length - 1, Math.max(0, i + j))];
+      x += q[0] * kernel[j + R]; y += q[1] * kernel[j + R];
+    }
+    return [x, y];
+  });
+
+  cam = cam.filter((c) => c[0] >= mouse[0][0] + CAL_MAX_LAG && c[0] <= mouse[mouse.length - 1][0]);
+  if (cam.length < 60) return null;
+  const seen = smooth(cam.map((c) => [c[1], c[2]]));
+  const total = seen.reduce((sum, h) => sum + h[0] * h[0] + h[1] * h[1], 1e-9);
+  const fit = [];
+  for (let L = 0; L <= CAL_MAX_LAG; L += STEP) {
+    let before = at(cam[0][0] - frameMs - L);
+    const moved = smooth(cam.map((c) => {
+      const p = at(c[0] - L), d = [p[0] - before[0], p[1] - before[1]];
+      before = p;
+      return d;
+    }));
+    let a = 1e-6, b = 0, c = 1e-6, ux = 0, vx = 0, uy = 0, vy = 0;
+    for (let i = 0; i < seen.length; i++) {
+      const [g, k] = moved[i], [h, j] = seen[i];
+      a += g * g; b += g * k; c += k * k;
+      ux += g * h; vx += k * h; uy += g * j; vy += k * j;
+    }
+    const explained = (u, v) => (c * u * u - 2 * b * u * v + a * v * v) / (a * c - b * b);
+    fit.push((explained(ux, vx) + explained(uy, vy)) / total);
+  }
+  const i = fit.indexOf(Math.max(...fit));
+  let d = 0;
+  if (i > 0 && i < fit.length - 1) {
+    const q = fit[i - 1] - 2 * fit[i] + fit[i + 1];
+    d = q ? 0.5 * (fit[i - 1] - fit[i + 1]) / q : 0;
+  }
+  return { ms: (i + d) * STEP, fit: fit[i], rival: Math.max(0, ...fit.filter((_, j) => Math.abs(j - i) * STEP > 150)) };
+}
+
+async function calibrate() {
+  if (calRun || !target) return;
+  const t = target, run = calRun = { mouse: [], x: 0, y: 0, cancelled: false, locked: false };
+  const retry = (text) => calPage("That didn't work", text, "Try again", "Close");
+  let data = null;
+  try {
+    calPage("Keep moving the mouse…", "Big, random strokes in all directions. Esc cancels.", "", "", true);
+    $("calBar").value = 0;
+    // Locked, the pointer can't run into the edge of the screen or click anything.
+    // (Not possible in an OBS dock.)
+    try { await $("calib").requestPointerLock(); run.locked = true; } catch {}
+    // The plugin hears the mouse of the PC that OBS runs on. Is that this one?
+    const samePC = /^(127\.|localhost$|\[::1\])/.test(new URL(obs.ws.url).hostname);
+    const native = (await vendor("StartCalibration", { source: t.source, filter: t.filter })).records_mouse && samePC;
+    if (!run.locked) $("calText").textContent = native ? "Big, random strokes in all directions; the pointer may leave this window. Esc cancels."
+      : "Big, random strokes in all directions, but keep the pointer inside this window. Esc cancels.";
+    const offset = native ? 0 : await syncClock();
+    const begin = performance.now();
+    let moving = 0, seen = 0, before = begin;
+    while (moving < CAL_MOVING && !run.cancelled && performance.now() - begin < CAL_GIVE_UP) {
+      await sleep(50);
+      const count = native ? (await vendor("GetCalibration")).mouse_count : run.mouse.length;
+      const now = performance.now();
+      if (count > seen) moving += now - before;
+      seen = count; before = now;
+      $("calBar").value = moving / CAL_MOVING;
+    }
+    const res = await vendor("StopCalibration");
+    if (run.cancelled) { $("calib").classList.add("hidden"); return; }
+    if (moving < CAL_MOVING) { retry("The mouse hardly moved. Press Start and keep it moving until the bar is full."); return; }
+    const rows = (text) => text.split(";").filter(Boolean).map((l) => l.split(" ").map(Number));
+    data = { start: res.t0 - offset, samples: rows(res.samples) };
+    if (native) { // same clock as the camera
+      run.mouse = [];
+      for (const [ms, x, y] of rows(res.mouse)) addMouse(run.mouse, data.start + ms, x, y);
+    }
+  } catch (e) {
+    if (run.cancelled) $("calib").classList.add("hidden"); else retry(e.message);
+    return;
+  } finally {
+    calRun = null;
+    if (document.pointerLockElement) document.exitPointerLock();
+  }
+
+  const cam = data.samples.map(([ms, dx, dy]) => [data.start + ms, dx, dy]);
+  const result = findLag(run.mouse, cam, lag.frameMs);
+  if (!result || result.fit < 0.3) {
+    retry("The camera picture didn't follow your mouse. Check that your hand and mouse are in view, that this is the right camera, and move in bigger strokes.");
+    return;
+  }
+  if (result.fit - result.rival < 0.08) {
+    retry("The movement repeated too evenly to tell. Vary it: mix circles, zigzags and strokes of different length and speed.");
+    return;
+  }
+  if (target !== t) { $("calib").classList.add("hidden"); return; } // another camera was picked meanwhile
+  setLag(true, result.ms);
+  calPage(`Your camera is ${Math.round(result.ms)} ms late`,
+    "Anti-lag is on: the game and all sound now come later by the same time.\nIf your hand still trails the game press +, if it leads press −.",
+    "", "Done");
+}
 
 $("camBtn").onclick = () => {
   if (target) obs.call("OpenInputPropertiesDialog", { inputName: target.source }).catch((e) => setMsg(e.message, true));
@@ -677,6 +961,7 @@ setInterval(async () => {
   try {
     const { filterSettings } = await obs.call("GetSourceFilter", { sourceName: t.source, filterName: t.filter });
     if (target === t) adoptRemoteSettings(filterSettings, issuedAt);
+    if (lag.supported) await fetchStatus();
   } catch {}
 }, 500);
 
@@ -689,6 +974,8 @@ async function loadCorners(t) {
   const s = Object.assign({}, defaultFilterSettings, filterSettings);
   corners = KEYS.map((k, i) => (typeof s[k] === "number" ? s[k] : DEFAULTS[i]));
   showShape(s);
+  showLag(s);
+  await fetchStatus();
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -766,20 +1053,25 @@ function showIdle(labelId, name) {
   if (l.classList.contains("live")) { l.classList.remove("live"); l.textContent = `${name} · ${IDLE_TEXT}`; }
 }
 
+// Ask our plugin something through obs-websocket.
+async function vendor(requestType, requestData = {}) {
+  const { responseData = {} } = await obs.call("CallVendorRequest", { vendorName: "handcam-pin", requestType, requestData });
+  if (responseData.error) throw new Error(responseData.error);
+  return responseData;
+}
+const isUnknownRequest = (e) => /no (vendor|request) was found/i.test(e.message);
+
 // One frame of our filter's input. Resolves true if it was shown.
 async function fetchRaw(t, maxSize) {
   const seq = ++rawSeq;
   let res;
   try {
-    ({ responseData: res = {} } = await obs.call("CallVendorRequest", {
-      vendorName: "handcam-pin", requestType: "GetRawFrame",
-      requestData: { source: t.source, filter: t.filter, max_size: maxSize } }));
+    res = await vendor("GetRawFrame", { source: t.source, filter: t.filter, max_size: maxSize });
   } catch (e) {
-    if (obs.connected && /no (vendor|request) was found/i.test(e.message)) { rawApi = false; updateLiveUi(); }
+    if (obs.connected && isUnknownRequest(e)) { rawApi = false; updateLiveUi(); }
     throw e;
   }
   if (rawApi !== true) { rawApi = true; updateLiveUi(); }
-  if (res.error) throw new Error(res.error);
   // Decoded off the main thread, so big frames don't stall dragging.
   let bmp;
   try { bmp = await createImageBitmap(await (await fetch(res.image)).blob()); }
@@ -797,7 +1089,7 @@ async function fetchRaw(t, maxSize) {
 function scheduleRaw(ms) { clearTimeout(rawTimer); rawTimer = setTimeout(rawTick, ms); }
 async function rawTick() {
   if (liveWanted() && isIdle()) { showIdle("rawLabel", "Raw input"); scheduleRaw(400); return; }
-  if (!liveWanted() || !obs.connected || !target || grabbing || rawBusy || document.hidden) { scheduleRaw(400); return; }
+  if (!liveWanted() || !obs.connected || !target || grabbing || calRun || rawBusy || document.hidden) { scheduleRaw(400); return; }
   const t0 = performance.now(), t = target;
   rawBusy = true;
   try {
@@ -886,7 +1178,7 @@ function previewTick() {
   const on = $("previewOn").checked;
   $("previewPane").classList.toggle("hidden", !on);
   if (on && isIdle()) { showIdle("previewLabel", "Output"); schedulePreview(400); return; }
-  if (!on || !obs.connected || !target || grabbing || document.hidden) {
+  if (!on || !obs.connected || !target || grabbing || calRun || document.hidden) {
     $("previewLabel").classList.remove("live");
     schedulePreview(400);
     return;
@@ -916,8 +1208,8 @@ $("previewOn").onchange = () => { $("previewPane").classList.toggle("hidden", !$
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { schedulePreview(0); scheduleRaw(0); } });
 
 /* ---------------- connection ----------------
-   The editor keeps itself connected: it retries every 3 s until OBS answers,
-   and again whenever the connection drops. Only a password problem stops it;
+   The editor keeps itself connected: it retries until OBS answers (quickly at
+   first, then every 3 s) and again whenever the connection drops. Only a password problem stops it;
    then the Connection panel opens and Connect retries with the new details. */
 obs.onevent = onObsEvent;
 async function afterConnect() {
@@ -927,13 +1219,31 @@ async function afterConnect() {
     // After a reconnect, re-grab even if the same source is picked again.
     const pref = target || preferred;
     target = null;
-    await refreshSources(pref);
+    for (;;) {
+      try { await refreshSources(pref); break; }
+      catch (e) {
+        if (e.code !== NOT_READY || !obs.connected) throw e;
+        setStatus("OBS is starting…", "busy");
+        await sleep(200);
+      }
+    }
+    setStatus("connected", "ok");
   } catch (e) {
     setMsg(e.message, true);
   }
 }
 
-function retryLater() { clearTimeout(retryTimer); retryTimer = setTimeout(connect, 3000); }
+const NOT_READY = 207; // obs-websocket while OBS is still loading scenes
+// With "Automatically detect settings" on in Windows' proxy settings, Chromium
+// holds back every connection, even to this PC, until it has looked for a proxy.
+// On some networks that takes 20 s. A page can't skip it, only explain it.
+const SLOW_MSG = "Still waiting for Windows to look for a network proxy; the editor connects right after. To skip this wait, turn off Windows Settings → Network & internet → Proxy → Automatically detect settings.";
+let retryDelay = 250, failingSince = 0;
+function retryLater() {
+  clearTimeout(retryTimer);
+  retryTimer = setTimeout(connect, retryDelay);
+  retryDelay = Math.min(3000, retryDelay * 1.5);
+}
 
 async function connect() {
   clearTimeout(retryTimer);
@@ -946,25 +1256,33 @@ async function connect() {
   obs.close();
   setStatus("connecting…", "busy");
   const mine = ++attempt;
+  const slow = setTimeout(() => {
+    if (mine === attempt && /^(127\.0\.0\.1|localhost)$/.test(host) && /Windows/.test(navigator.userAgent)) setMsg(SLOW_MSG);
+  }, 3000);
   try {
     await obs.connect(`ws://${host}:${port}`, password);
   } catch (e) {
+    clearTimeout(slow);
     if (mine !== attempt) return; // a newer attempt took over
     if (/password/.test(e.message)) {
       setStatus(e.message, "err");
       $("conn").open = true;
     } else {
       setStatus("can't reach OBS — retrying", "err");
-      if (/cannot reach/.test(e.message)) setMsg(WS_OFF_MSG, true);
+      // OBS starts its server a moment after its docks: don't complain at once.
+      failingSince = failingSince || performance.now();
+      if (/cannot reach/.test(e.message) && performance.now() - failingSince > 2500) setMsg(WS_OFF_MSG, true);
       retryLater();
     }
     updateButtons();
     return;
   }
+  clearTimeout(slow);
   if (mine !== attempt) return;
+  retryDelay = 250; failingSince = 0;
   setStatus("connected", "ok");
   $("conn").open = false;
-  if ($("msg").textContent === WS_OFF_MSG) setMsg("");
+  if ([WS_OFF_MSG, SLOW_MSG].includes($("msg").textContent)) setMsg("");
   obs.onclose = () => { setStatus("connection lost — retrying", "err"); updateButtons(); retryLater(); };
   updateButtons();
   await afterConnect();
@@ -972,7 +1290,8 @@ async function connect() {
 function updateButtons() {
   const c = obs.connected;
   $("grabBtn").disabled = !c || grabbing; $("refreshBtn").disabled = !c; $("camBtn").disabled = !c; $("addBtn").disabled = !c;
-  if (!c) $("source").disabled = true;
+  if (!c) { $("source").disabled = true; showFps(); }
+  showLagBar();
 }
 $("connectBtn").onclick = connect;
 for (const id of ["host", "port", "password"])
