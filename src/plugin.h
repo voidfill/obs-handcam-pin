@@ -1,5 +1,5 @@
 /*
- * handcam-pin — shared declarations.
+ * handcam-tools — shared declarations.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -7,10 +7,11 @@
 
 #include <obs-module.h>
 
+/* From when the plugin was called Handcam Pin. Saved in scene collections, so it stays. */
 #define FILTER_ID "handcam_pin"
-#define LOG_PREFIX "[handcam-pin] "
+#define LOG_PREFIX "[handcam-tools] "
 
-/* Anti-lag settings. They live on the Handcam Pin filter. */
+/* Anti-lag settings. They live on the Handcam Tools filter. */
 #define S_LAG_ON "lag_on"
 #define S_LAG_MS "lag_ms"
 #define LAG_MAX_MS 1000.0
@@ -19,7 +20,7 @@
 
 void antilag_load(void);
 void antilag_unload(void);
-/* A Handcam Pin filter was created (+1) or destroyed (-1). */
+/* A Handcam Tools filter was created (+1) or destroyed (-1). */
 void antilag_count_filter(int change);
 /* Settings changed: apply them on the next frame instead of the next check. */
 void antilag_poke(void);
@@ -49,7 +50,7 @@ size_t mouse_count(struct mouse *m);
 /* "t x y;..." (t in ms after t0_ms, on the same clock as motion_result), bfree it. */
 char *mouse_result(struct mouse *m, double t0_ms);
 
-/* ---- handcam-pin.c ---- */
+/* ---- handcam-tools.c ---- */
 
 /* Draw a filter's input (its source plus any filters before it), scaled to cx x cy. */
 bool draw_filter_input(obs_source_t *filter, gs_texrender_t *into, uint32_t cx, uint32_t cy);

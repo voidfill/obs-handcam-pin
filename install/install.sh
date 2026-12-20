@@ -1,23 +1,25 @@
 #!/bin/sh
-# Handcam Pin installer for macOS and Linux. Paste into a terminal:
+# Handcam Tools installer for macOS and Linux. Paste into a terminal:
 #
-#   curl -fsSL https://github.com/voidfill/obs-handcam-pin/releases/latest/download/install.sh | sh
+#   curl -fsSL https://github.com/voidfill/obs-handcam-tools/releases/latest/download/install.sh | sh
 #
 # Installs into your user's OBS plugin folder (no sudo):
-#   macOS     ~/Library/Application Support/obs-studio/plugins/handcam-pin.plugin
-#   Linux     ~/.local/share/obs-studio/plugins/handcam-pin   (OBS 33+)
-#             ~/.config/obs-studio/plugins/handcam-pin        (OBS 31-32, or version unknown)
+#   macOS     ~/Library/Application Support/obs-studio/plugins/handcam-tools.plugin
+#   Linux     ~/.local/share/obs-studio/plugins/handcam-tools   (OBS 33+)
+#             ~/.config/obs-studio/plugins/handcam-tools        (OBS 31-32, or version unknown)
 #   Flatpak   the same two, under ~/.var/app/com.obsproject.Studio/{data,config}
 #   Snap      ~/snap/obs-studio/<revision>/.local/share or ~/snap/obs-studio/common/.config
 #             (the obs-studio snap points XDG_DATA_HOME / XDG_CONFIG_HOME there)
-# and removes a copy in the other Linux location so only one is ever loaded.
+# and removes a copy in the other Linux location so only one is ever loaded, as well
+# as Handcam Pin, this plugin's old name: OBS would load both and they would clash.
 # Files downloaded by curl aren't quarantined, so macOS needs no xattr step.
 #
 # The release workflow fills in the @...@ values. To install a zip you already have
-# (or to test this script from the repo), set HANDCAM_PIN_ZIP to its path first.
+# (or to test this script from the repo), set HANDCAM_TOOLS_ZIP to its path first.
 set -eu
 
-NAME=handcam-pin
+NAME=handcam-tools
+OLD_NAME=handcam-pin   # what the plugin was called up to 0.3.0
 VERSION='@VERSION@'
 REPO='@REPO@'
 SHA256_LINUX='@SHA256_LINUX@'
@@ -29,7 +31,7 @@ if [ -t 2 ]; then RED=$(printf '\033[31m'); YEL=$(printf '\033[33m'); GRN=$(prin
 else RED=; YEL=; GRN=; OFF=; fi
 say()  { printf '%s\n' "$*"; }
 warn() { printf '%s%s%s\n' "$YEL" "$*" "$OFF" >&2; }
-die()  { printf '\n%sHandcam Pin was not installed: %s%s\n' "$RED" "$*" "$OFF" >&2; exit 1; }
+die()  { printf '\n%sHandcam Tools was not installed: %s%s\n' "$RED" "$*" "$OFF" >&2; exit 1; }
 has()  { command -v "$1" >/dev/null 2>&1; }
 
 sha256_of() {   # main checks that one of the two exists before downloading
@@ -69,6 +71,13 @@ snap_obs_rev() {     # numeric revision ("x1" for sideloaded snaps), or empty
   LC_ALL=C snap list "$SNAP_NAME" </dev/null 2>/dev/null | awk 'NR == 2 { print $3 }' | sed -n '/^x\{0,1\}[0-9][0-9]*$/p'
 }
 
+renamed=
+remove_old_name() {   # plugin folder under the old name
+  [ -e "$1" ] || return 0
+  rm -rf "$1"; renamed=1
+  say "Removed the old version: $1"
+}
+
 # install_linux <label> <data root> <config root> <major version or empty>
 install_linux() {
   # POSIX sh has no "local", so these names are prefixed to keep main's variables intact.
@@ -76,16 +85,18 @@ install_linux() {
   if [ -n "$il_major" ] && [ "$il_major" -ge 33 ]; then il_dest=$il_new; il_other=$il_legacy
   else il_dest=$il_legacy; il_other=$il_new; fi
   if [ -n "$il_major" ] && [ "$il_major" -lt 31 ]; then
-    warn "$il_label is version $il_major. Handcam Pin needs OBS 31 or newer: update OBS, or the plugin won't load."
+    warn "$il_label is version $il_major. Handcam Tools needs OBS 31 or newer: update OBS, or the plugin won't load."
   fi
   # Keep one copy: OBS 33 loads the new location first and skips the legacy one,
   # so a stale copy in the new location would shadow this install after an OBS upgrade.
   if [ -e "$il_other/$NAME" ]; then rm -rf "${il_other:?}/$NAME"; say "Removed old copy: $il_other/$NAME"; fi
+  remove_old_name "$il_dest/$OLD_NAME"
+  remove_old_name "$il_other/$OLD_NAME"
   mkdir -p "$il_dest"
   rm -rf "${il_dest:?}/$NAME"
   cp -R "$SRC" "$il_dest/"
   chmod 755 "$il_dest/$NAME/$NAME.so" "$il_dest/$NAME/bin/64bit/$NAME.so"
-  for f in "$NAME.so" "bin/64bit/$NAME.so" data/editor.html data/handcam-pin.effect data/antilag.effect; do
+  for f in "$NAME.so" "bin/64bit/$NAME.so" data/editor.html data/straighten.effect data/antilag.effect; do
     [ -f "$il_dest/$NAME/$f" ] || die "copying to $il_dest failed ($f is missing). Run the command again."
   done
   say "${GRN}Installed for $il_label:${OFF} $il_dest/$NAME"
@@ -99,7 +110,7 @@ main() {
             [ "$(uname -m)" = x86_64 ] || die "only x86_64 Linux builds exist so far (this is $(uname -m))." ;;
     *) die "unsupported system $(uname -s). On Windows, use the PowerShell command from the README." ;;
   esac
-  case "$VERSION" in @*) label="Handcam Pin" ;; *) label="Handcam Pin $VERSION" ;; esac
+  case "$VERSION" in @*) label="Handcam Tools" ;; *) label="Handcam Tools $VERSION" ;; esac
   say "Installing $label..."
 
   TMP=$(mktemp -d 2>/dev/null || mktemp -d -t "$NAME")
@@ -107,11 +118,11 @@ main() {
   trap 'exit 130' INT TERM   # still let Ctrl+C stop the script (the EXIT trap cleans up)
 
   # 1. Get and unpack the release zip (before asking anyone to close OBS).
-  if [ -n "${HANDCAM_PIN_ZIP:-}" ]; then
-    zip=$HANDCAM_PIN_ZIP; [ -f "$zip" ] || die "$zip not found."
+  if [ -n "${HANDCAM_TOOLS_ZIP:-}" ]; then
+    zip=$HANDCAM_TOOLS_ZIP; [ -f "$zip" ] || die "$zip not found."
     say "Using $zip"
   else
-    case "$VERSION" in @*) die "this is the unreleased script from the repository. Use the command from the README, or set HANDCAM_PIN_ZIP to a release zip." ;; esac
+    case "$VERSION" in @*) die "this is the unreleased script from the repository. Use the command from the README, or set HANDCAM_TOOLS_ZIP to a release zip." ;; esac
     has sha256sum || has shasum || die "need sha256sum or shasum to check the download."
     url="https://github.com/$REPO/releases/download/v$VERSION/$NAME-$VERSION-$OS.zip"
     zip=$TMP/$NAME.zip
@@ -128,13 +139,13 @@ main() {
   # Check every file before touching anything.
   if [ "$OS" = macos ]; then
     SRC=$TMP/unpacked/$NAME.plugin
-    set -- "Contents/MacOS/$NAME" Contents/Resources/editor.html Contents/Resources/handcam-pin.effect Contents/Resources/antilag.effect
+    set -- "Contents/MacOS/$NAME" Contents/Resources/editor.html Contents/Resources/straighten.effect Contents/Resources/antilag.effect
   else
     SRC=$TMP/unpacked/$NAME
-    set -- "$NAME.so" "bin/64bit/$NAME.so" data/editor.html data/handcam-pin.effect data/antilag.effect
+    set -- "$NAME.so" "bin/64bit/$NAME.so" data/editor.html data/straighten.effect data/antilag.effect
   fi
   for f in "$@"; do
-    [ -f "$SRC/$f" ] || die "$zip is not a Handcam Pin $OS release zip, or one too old for this installer."
+    [ -f "$SRC/$f" ] || die "$zip is not a Handcam Tools $OS release zip, or one too old for this installer."
   done
 
   # 2. OBS reads its plugin list at startup, so it has to be closed for the update to apply.
@@ -147,11 +158,12 @@ main() {
   # 3. Copy.
   if [ "$OS" = macos ]; then
     dest="$HOME/Library/Application Support/obs-studio/plugins"
+    remove_old_name "$dest/$OLD_NAME.plugin"
     mkdir -p "$dest"
     rm -rf "${dest:?}/$NAME.plugin"
     cp -R "$SRC" "$dest/"
     xattr -dr com.apple.quarantine "$dest/$NAME.plugin" 2>/dev/null || true
-    for f in "Contents/MacOS/$NAME" Contents/Resources/editor.html Contents/Resources/handcam-pin.effect Contents/Resources/antilag.effect; do
+    for f in "Contents/MacOS/$NAME" Contents/Resources/editor.html Contents/Resources/straighten.effect Contents/Resources/antilag.effect; do
       [ -f "$dest/$NAME.plugin/$f" ] || die "copying to $dest failed ($f is missing). Run the command again."
     done
     say "${GRN}Installed:${OFF} $dest/$NAME.plugin"
@@ -186,10 +198,15 @@ main() {
 
   say ""
   say "${GRN}$label is installed.${OFF}"
+  if [ -n "$renamed" ]; then
+    say ""
+    say "Handcam Pin is now called Handcam Tools. Your corners and settings are kept."
+    say "If you use the editor as a dock in OBS, copy the new Dock URL from the filter into it."
+  fi
   say ""
   say "Next:"
   say "  1. Start OBS."
-  say "  2. Right-click your webcam source > Filters > + > Handcam Pin."
+  say "  2. Right-click your handcam source > Filters > + > Handcam Tools."
   say "  3. Tools > WebSocket Server Settings > tick \"Enable WebSocket server\"."
   say "  4. In the filter, click \"Open editor\" and drag the corners onto your mousepad."
   say ""

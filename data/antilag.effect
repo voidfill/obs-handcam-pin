@@ -1,4 +1,4 @@
-// handcam-pin anti-lag: copies the canvas into and out of the delay buffer.
+// handcam-tools anti-lag: copies the canvas into and out of the delay buffer.
 // The buffer holds sRGB-encoded colors (they fit 8/10 bits without banding);
 // 16-bit canvases hold linear light, so converting happens on the way.
 

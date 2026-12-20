@@ -47,12 +47,12 @@ jobs:
       - name: Check exported symbols
         run: |
           case "${{ matrix.os }}" in
-            linux)   nm -D --defined-only dist/stage/handcam-pin/handcam-pin.so | grep obs_module_load >/dev/null
-                     cmp dist/stage/handcam-pin/handcam-pin.so dist/stage/handcam-pin/bin/64bit/handcam-pin.so ;;
-            macos)   nm -gU dist/stage/handcam-pin.plugin/Contents/MacOS/handcam-pin | grep obs_module_load >/dev/null
-                     lipo -info dist/stage/handcam-pin.plugin/Contents/MacOS/handcam-pin ;;
-            windows) grep -q obs_module_load dist/stage/handcam-pin/handcam-pin.dll
-                     cmp dist/stage/handcam-pin/handcam-pin.dll dist/stage/handcam-pin/bin/64bit/handcam-pin.dll ;;
+            linux)   nm -D --defined-only dist/stage/handcam-tools/handcam-tools.so | grep obs_module_load >/dev/null
+                     cmp dist/stage/handcam-tools/handcam-tools.so dist/stage/handcam-tools/bin/64bit/handcam-tools.so ;;
+            macos)   nm -gU dist/stage/handcam-tools.plugin/Contents/MacOS/handcam-tools | grep obs_module_load >/dev/null
+                     lipo -info dist/stage/handcam-tools.plugin/Contents/MacOS/handcam-tools ;;
+            windows) grep -q obs_module_load dist/stage/handcam-tools/handcam-tools.dll
+                     cmp dist/stage/handcam-tools/handcam-tools.dll dist/stage/handcam-tools/bin/64bit/handcam-tools.dll ;;
           esac
 
       # install.ps1 must stay ASCII (PS 5.1's irm decodes it as Latin-1), and no
@@ -70,20 +70,25 @@ jobs:
 
       # Run the real installers on the zip just built, into a throwaway home /
       # ProgramData. They print their errors instead of failing, so check the files.
+      # handcam-pin is the plugin's old name, which they have to remove.
       - name: Installer smoke test (macOS, Linux)
         if: matrix.os != 'windows'
         run: |
           # The runner's own XDG dirs would point the install outside the throwaway home.
           unset XDG_CONFIG_HOME XDG_DATA_HOME
-          export HOME="$RUNNER_TEMP/home" HANDCAM_PIN_ZIP="$(ls dist/*.zip)"
+          export HOME="$RUNNER_TEMP/home" HANDCAM_TOOLS_ZIP="$(ls dist/*.zip)"
+          if [ "${{ matrix.os }}" = macos ]; then old="$HOME/Library/Application Support/obs-studio/plugins/handcam-pin.plugin"
+          else old="$HOME/.config/obs-studio/plugins/handcam-pin"; fi
+          mkdir -p "$old"
           sh install/install.sh
+          test ! -e "$old"
           if [ "${{ matrix.os }}" = macos ]; then
-            p="$HOME/Library/Application Support/obs-studio/plugins/handcam-pin.plugin"
+            p="$HOME/Library/Application Support/obs-studio/plugins/handcam-tools.plugin"
             test -f "$p/Contents/Resources/editor.html"
             codesign --verify "$p"
           else
-            p="$HOME/.config/obs-studio/plugins/handcam-pin"
-            test -f "$p/handcam-pin.so" && test -f "$p/bin/64bit/handcam-pin.so" && test -f "$p/data/editor.html"
+            p="$HOME/.config/obs-studio/plugins/handcam-tools"
+            test -f "$p/handcam-tools.so" && test -f "$p/bin/64bit/handcam-tools.so" && test -f "$p/data/editor.html"
           fi
 
       - name: Installer smoke test (Windows PowerShell 5.1)
@@ -91,16 +96,19 @@ jobs:
         shell: powershell
         run: |
           $env:ProgramData = "$env:RUNNER_TEMP\pd"
-          $env:HANDCAM_PIN_ZIP = (Resolve-Path dist\*.zip).Path
+          $env:HANDCAM_TOOLS_ZIP = (Resolve-Path dist\*.zip).Path
+          $old = "$env:ProgramData\obs-studio\plugins\handcam-pin"
+          New-Item -ItemType Directory -Path $old | Out-Null
           Get-Content install\install.ps1 -Raw | Invoke-Expression
-          $p = "$env:ProgramData\obs-studio\plugins\handcam-pin"
-          foreach ($f in 'handcam-pin.dll', 'bin\64bit\handcam-pin.dll', 'data\editor.html', 'data\handcam-pin.effect', 'data\antilag.effect') {
+          if (Test-Path $old) { Write-Error 'the old version is still there'; exit 1 }
+          $p = "$env:ProgramData\obs-studio\plugins\handcam-tools"
+          foreach ($f in 'handcam-tools.dll', 'bin\64bit\handcam-tools.dll', 'data\editor.html', 'data\straighten.effect', 'data\antilag.effect') {
             if (-not (Test-Path (Join-Path $p $f))) { Write-Error "missing $f"; exit 1 }
           }
 
       - uses: actions/upload-artifact@v7
         with:
-          name: handcam-pin-${{ matrix.os }}
+          name: handcam-tools-${{ matrix.os }}
           path: dist/*.zip
           if-no-files-found: error
 
@@ -123,7 +131,7 @@ jobs:
           set -euo pipefail
           v="${GITHUB_REF_NAME#v}"
           for os in windows linux macos; do
-            h=$(sha256sum "dist/handcam-pin-$v-$os.zip" | cut -d' ' -f1)   # fails if the zip is missing
+            h=$(sha256sum "dist/handcam-tools-$v-$os.zip" | cut -d' ' -f1)   # fails if the zip is missing
             [[ "$h" =~ ^[0-9a-f]{64}$ ]] || { echo "bad hash for $os: $h" >&2; exit 1; }
             declare "sha_$os=$h"
           done

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Build handcam-pin for the host OS and stage it under dist/ in OBS's plugin layout.
+# Build handcam-tools for the host OS and stage it under dist/ in OBS's plugin layout.
 #
 #   ./build.sh            build (Linux: cc, macOS: clang universal, Windows: zig cc)
-#   ./build.sh package    build + zip into dist/handcam-pin-<version>-<os>.zip
+#   ./build.sh package    build + zip into dist/handcam-tools-<version>-<os>.zip
 #   ./build.sh install    build + copy into your per-user OBS plugin folder
 #
 # Env: VERSION (default: contents of ./VERSION), CC, ZIG, ARCHS (macOS).
@@ -12,7 +12,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-NAME=handcam-pin
+NAME=handcam-tools
 VERSION="${VERSION:-$(cat VERSION)}"
 VERSION="${VERSION#v}"
 BUILD=build
@@ -31,7 +31,7 @@ mkdir -p "$BUILD" "$DIST"
 
 CFLAGS=(-std=c11 -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers
         -Ivendor/libobs "-DPLUGIN_VERSION=\"$VERSION\"")
-DATA_FILES=(data/handcam-pin.effect data/antilag.effect data/editor.html data/locale)
+DATA_FILES=(data/straighten.effect data/antilag.effect data/editor.html data/locale)
 
 # Windows and Linux: one plugin folder that both OBS plugin layouts accept.
 #   <name>/<name>.dll|.so          OBS 33+ ("plugins/<module>/<module>.dll")
@@ -117,6 +117,7 @@ install)
   esac
   mkdir -p "$DEST"
   rm -rf "${DEST:?}/$ITEM"   # replace the whole folder so no stale files remain
+  rm -rf "${DEST:?}/${ITEM/$NAME/handcam-pin}"   # the plugin's old name; OBS would load both
   cp -R "$STAGE/$ITEM" "$DEST/"
   echo "Installed to $DEST/$ITEM (restart OBS to load a new build)"
   ;;
