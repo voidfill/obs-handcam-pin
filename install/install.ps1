@@ -225,6 +225,10 @@ function Install-HandcamTools {
         # 6. Check the result rather than trusting the steps above.
         foreach ($f in $Files) {
             if (-not (Test-Path -LiteralPath (Join-Path $dest $f))) { throw "$dest\$f is missing after copying. Run the command again." }
+            # A locked old file (OBS open in another Windows account) survives the steps above.
+            if ((Get-FileHash -LiteralPath (Join-Path $dest $f)).Hash -ne (Get-FileHash -LiteralPath (Join-Path $src $f)).Hash) {
+                throw "$dest\$f could not be replaced. Close OBS in every Windows account on this PC, then run the command again."
+            }
         }
         $still = @($stale | Where-Object { Test-Path -LiteralPath $_ })
         if ($still) {

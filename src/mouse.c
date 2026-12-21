@@ -111,6 +111,7 @@ struct mouse *mouse_start(void)
 		WaitForSingleObject(m->ready, INFINITE);
 	if (!m->ok) {
 		mouse_stop(m);
+		mouse_free(m);
 		return NULL;
 	}
 	return m;
@@ -118,13 +119,18 @@ struct mouse *mouse_start(void)
 
 void mouse_stop(struct mouse *m)
 {
+	if (!m || !m->thread)
+		return;
+	PostThreadMessageW(m->thread_id, WM_QUIT, 0, 0);
+	WaitForSingleObject(m->thread, INFINITE);
+	CloseHandle(m->thread);
+	m->thread = NULL;
+}
+
+void mouse_free(struct mouse *m)
+{
 	if (!m)
 		return;
-	if (m->thread) {
-		PostThreadMessageW(m->thread_id, WM_QUIT, 0, 0);
-		WaitForSingleObject(m->thread, INFINITE);
-		CloseHandle(m->thread);
-	}
 	CloseHandle(m->ready);
 	DeleteCriticalSection(&m->lock);
 	bfree(m);
@@ -158,6 +164,11 @@ struct mouse *mouse_start(void)
 }
 
 void mouse_stop(struct mouse *m)
+{
+	UNUSED_PARAMETER(m);
+}
+
+void mouse_free(struct mouse *m)
 {
 	UNUSED_PARAMETER(m);
 }

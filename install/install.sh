@@ -78,6 +78,17 @@ remove_old_name() {   # plugin folder under the old name
   say "Removed the old version: $1"
 }
 
+# replace_with <new folder> <plugins folder>: copies next to the old version first and
+# swaps them at the end, so a failed copy (full disk) doesn't cost the working one.
+replace_with() {
+  rw_name=${1##*/}; rw_new=$2/.$rw_name.new
+  rm -rf "$rw_new"
+  if ! mkdir -p "$2" || ! cp -R "$1" "$rw_new"; then
+    rm -rf "$rw_new"; die "could not copy the plugin to $2."
+  fi
+  rm -rf "${2:?}/$rw_name" && mv "$rw_new" "$2/$rw_name" || die "could not replace $2/$rw_name."
+}
+
 # install_linux <label> <data root> <config root> <major version or empty>
 install_linux() {
   # POSIX sh has no "local", so these names are prefixed to keep main's variables intact.
@@ -87,14 +98,12 @@ install_linux() {
   if [ -n "$il_major" ] && [ "$il_major" -lt 31 ]; then
     warn "$il_label is version $il_major. Handcam Tools needs OBS 31 or newer: update OBS, or the plugin won't load."
   fi
+  replace_with "$SRC" "$il_dest"
   # Keep one copy: OBS 33 loads the new location first and skips the legacy one,
   # so a stale copy in the new location would shadow this install after an OBS upgrade.
   if [ -e "$il_other/$NAME" ]; then rm -rf "${il_other:?}/$NAME"; say "Removed old copy: $il_other/$NAME"; fi
   remove_old_name "$il_dest/$OLD_NAME"
   remove_old_name "$il_other/$OLD_NAME"
-  mkdir -p "$il_dest"
-  rm -rf "${il_dest:?}/$NAME"
-  cp -R "$SRC" "$il_dest/"
   chmod 755 "$il_dest/$NAME/$NAME.so" "$il_dest/$NAME/bin/64bit/$NAME.so"
   for f in "$NAME.so" "bin/64bit/$NAME.so" data/editor.html data/straighten.effect data/antilag.effect; do
     [ -f "$il_dest/$NAME/$f" ] || die "copying to $il_dest failed ($f is missing). Run the command again."
@@ -158,10 +167,8 @@ main() {
   # 3. Copy.
   if [ "$OS" = macos ]; then
     dest="$HOME/Library/Application Support/obs-studio/plugins"
+    replace_with "$SRC" "$dest"
     remove_old_name "$dest/$OLD_NAME.plugin"
-    mkdir -p "$dest"
-    rm -rf "${dest:?}/$NAME.plugin"
-    cp -R "$SRC" "$dest/"
     xattr -dr com.apple.quarantine "$dest/$NAME.plugin" 2>/dev/null || true
     for f in "Contents/MacOS/$NAME" Contents/Resources/editor.html Contents/Resources/straighten.effect Contents/Resources/antilag.effect; do
       [ -f "$dest/$NAME.plugin/$f" ] || die "copying to $dest failed ($f is missing). Run the command again."

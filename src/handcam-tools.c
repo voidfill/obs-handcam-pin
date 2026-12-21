@@ -72,6 +72,7 @@ struct handcam_tools {
 	double corners[NUM_COORDS]; /* last valid corners */
 	float h[9];                 /* row-major 3x3, unit square -> source uv */
 	double aspect;              /* output width/height; 0 = same as the camera */
+	double lag;                 /* anti-lag delay in ms; 0 = off */
 
 	/* Copy of our input for the editor's raw view (see "Raw frame for the
 	 * editor" below). Only touched while holding the graphics context. */
@@ -278,7 +279,14 @@ static void hp_update(void *data, obs_data_t *settings)
 	else if (shape && strcmp(shape, "pad") == 0 && isfinite(pw) && isfinite(ph) && pw > 0.0 && ph > 0.0)
 		aspect = fmin(20.0, fmax(0.05, pw / ph));
 	f->aspect = aspect;
-	antilag_poke();
+
+	/* Not for every change: it makes OBS look through all scenes and sources,
+	 * and dragging a corner in the editor updates us many times a second. */
+	const double lag = obs_data_get_bool(settings, S_LAG_ON) ? obs_data_get_double(settings, S_LAG_MS) : 0.0;
+	if (lag != f->lag) {
+		f->lag = lag;
+		antilag_poke();
+	}
 }
 
 static void *hp_create(obs_data_t *settings, obs_source_t *source)
@@ -1055,6 +1063,7 @@ static void calibration_end(void)
 	motion_destroy(f->motion);
 	f->motion = NULL;
 	mouse_stop(calibration.mouse);
+	mouse_free(calibration.mouse);
 	calibration.mouse = NULL;
 	obs_source_dec_showing(calibration.source);
 	obs_source_release(calibration.filter);
@@ -1125,27 +1134,43 @@ static void vendor_stop_calibration(obs_data_t *request, obs_data_t *response, v
 {
 	UNUSED_PARAMETER(request);
 	UNUSED_PARAMETER(priv);
-	char *samples = NULL, *mouse = NULL;
-	double t0 = 0.0;
+	struct motion *motion = NULL;
+	struct mouse *mouse = NULL;
+
+	/* Only take the recordings here: turning thousands of samples into text
+	 * would keep OBS's render thread waiting for the graphics context. */
 	obs_enter_graphics();
 	if (calibration.source) {
 		struct handcam_tools *f = obs_obj_get_data(calibration.filter);
-		samples = motion_result(f->motion, &t0);
-		if (calibration.mouse)
-			mouse = mouse_result(calibration.mouse, t0);
+		motion = f->motion;
+		f->motion = NULL;
+		mouse = calibration.mouse;
+		calibration.mouse = NULL;
 		calibration_end();
+		/* Before a new calibration can start: stopping also ends the
+		 * process's mouse registration, which would then be the new one's. */
+		mouse_stop(mouse);
 	}
 	obs_leave_graphics();
-	if (samples) {
-		obs_data_set_double(response, "t0", t0);
-		obs_data_set_string(response, "samples", samples);
-		if (mouse)
-			obs_data_set_string(response, "mouse", mouse);
-		bfree(samples);
-		bfree(mouse);
-	} else {
+	if (!motion) {
 		obs_data_set_string(response, "error", "The calibration is no longer running.");
+		return;
 	}
+
+	double t0;
+	char *text = motion_result(motion, &t0);
+	obs_data_set_double(response, "t0", t0);
+	obs_data_set_string(response, "samples", text);
+	bfree(text);
+	if (mouse) {
+		text = mouse_result(mouse, t0);
+		obs_data_set_string(response, "mouse", text);
+		bfree(text);
+		mouse_free(mouse);
+	}
+	obs_enter_graphics();
+	motion_destroy(motion);
+	obs_leave_graphics();
 }
 
 /* GetStatus { source, filter } -> { camera_fps, ... }, see also antilag_status().
