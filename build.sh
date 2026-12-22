@@ -18,6 +18,10 @@ VERSION="${VERSION#v}"
 BUILD=build
 DIST=dist
 CMD="${1:-build}"
+case "$CMD" in   # checked before anything is deleted
+build|package|install) ;;
+*) echo "unknown command: $CMD (use build, package or install)" >&2; exit 1 ;;
+esac
 
 # libobs headers are not committed: fetch them for the pinned OBS release on
 # first build (or when OBS_VERSION changes). Needs git + network once.
@@ -121,5 +125,4 @@ install)
   cp -R "$STAGE/$ITEM" "$DEST/"
   echo "Installed to $DEST/$ITEM (restart OBS to load a new build)"
   ;;
-*) echo "unknown command: $CMD (use build, package or install)" >&2; exit 1 ;;
 esac

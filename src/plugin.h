@@ -37,7 +37,7 @@ void motion_destroy(struct motion *m); /* call inside the graphics context */
 void motion_render(struct motion *m, obs_source_t *filter);
 /* This OBS frame was already measured. */
 bool motion_is_current(const struct motion *m);
-/* "t dx dy;..." (t in ms after *t0_ms), bfree it. Call inside the graphics context. */
+/* "t dx dy;..." (t in ms after *t0_ms), bfree it. Not while motion_render() may run. */
 char *motion_result(const struct motion *m, double *t0_ms);
 
 /* ---- mouse.c: the mouse's own movement (for calibration, Windows only) ---- */
@@ -45,7 +45,8 @@ char *motion_result(const struct motion *m, double *t0_ms);
 struct mouse;
 
 struct mouse *mouse_start(void); /* NULL if not supported: the editor page records it then */
-void mouse_stop(struct mouse *m);
+void mouse_stop(struct mouse *m); /* stop recording; what was recorded stays readable */
+void mouse_free(struct mouse *m); /* after mouse_stop() */
 size_t mouse_count(struct mouse *m);
 /* "t x y;..." (t in ms after t0_ms, on the same clock as motion_result), bfree it. */
 char *mouse_result(struct mouse *m, double t0_ms);

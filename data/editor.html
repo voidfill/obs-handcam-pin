@@ -228,8 +228,8 @@ class Obs {
         let msg; try { msg = JSON.parse(ev.data); } catch { return; }
         const d = msg.d || {};
         if (msg.op === 0) {
-          // Inputs (1<<3) + Filters (1<<5): keep the source list and corners in sync.
-          const ident = { rpcVersion: 1, eventSubscriptions: (1 << 3) | (1 << 5) };
+          // Config (1<<1, scene collections) + Inputs (1<<3) + Filters (1<<5): keep the source list and corners in sync.
+          const ident = { rpcVersion: 1, eventSubscriptions: (1 << 1) | (1 << 3) | (1 << 5) };
           if (d.authentication) {
             if (!password) { reject(new Error("OBS requires a password")); ws.close(); return; }
             ident.authentication = b64sha(b64sha(password + d.authentication.salt) + d.authentication.challenge);
@@ -529,7 +529,8 @@ function moveAll(orig, du, dv) {
 }
 
 window.addEventListener("keydown", (ev) => {
-  if (ev.target instanceof HTMLInputElement || ev.target instanceof HTMLSelectElement) return;
+  // Fields use these keys themselves; a checkbox that was just clicked doesn't.
+  if ((ev.target instanceof HTMLInputElement && ev.target.type !== "checkbox") || ev.target instanceof HTMLSelectElement) return;
   const dirs = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
   if (dirs[ev.key]) {
     if (selected < 0) selected = 4;
@@ -539,7 +540,8 @@ window.addEventListener("keydown", (ev) => {
     else { corners[2 * selected] = clamp01(corners[2 * selected] + du); corners[2 * selected + 1] = clamp01(corners[2 * selected + 1] + dv); }
     ev.preventDefault(); draw(); pushCorners();
   } else if (ev.key === "Tab" && document.activeElement === cv) {
-    selected = ((selected < 0 || selected > 3 ? -1 : selected) + (ev.shiftKey ? 3 : 1)) % 4;
+    const none = selected < 0 || selected > 3;
+    selected = ev.shiftKey ? ((none ? 0 : selected) + 3) % 4 : ((none ? -1 : selected) + 1) % 4;
     ev.preventDefault(); draw();
   } else if (ev.key === "Escape") { selected = -1; draw(); }
 });
@@ -631,7 +633,9 @@ async function selectEntry(e) {
     draw();
     await loadCorners(t);
     draw();
-    if (target === t) await grab(liveWanted() ? liveSize() : RAW_SHARP_MAX);
+    if (target !== t) return;
+    try { await grab(liveWanted() ? liveSize() : RAW_SHARP_MAX); }
+    catch (err) { if (!liveWanted()) throw err; } // e.g. the camera is still starting: the live view keeps trying
   }
 }
 
@@ -653,7 +657,8 @@ $("addBtn").onclick = async () => {
 // Keep the list (and our target) in sync with changes made in OBS.
 let listTimer = null;
 const LIST_EVENTS = new Set(["InputCreated", "InputRemoved", "InputNameChanged",
-  "SourceFilterCreated", "SourceFilterRemoved", "SourceFilterNameChanged"]);
+  "SourceFilterCreated", "SourceFilterRemoved", "SourceFilterNameChanged",
+  "CurrentSceneCollectionChanged"]); // OBS sends none of the others while it switches collections
 let defaultsCache = null;
 let lastPush = 0;
 function onObsEvent(type, d) {
@@ -678,11 +683,11 @@ function adoptRemoteSettings(settings, issuedAt) {
   showShape(s);
   showLag(s);
 }
-async function pushSettings(filterSettings) {
-  if (!target || !obs.connected) return;
+async function pushSettings(filterSettings, t = target) { // delayed callers pass the target the change was made for
+  if (!t || !obs.connected) return;
   lastPush = performance.now();
   try {
-    await obs.call("SetSourceFilterSettings", { sourceName: target.source, filterName: target.filter, filterSettings, overlay: true });
+    await obs.call("SetSourceFilterSettings", { sourceName: t.source, filterName: t.filter, filterSettings, overlay: true });
   } catch (e) { setMsg(e.message, true); }
   finally { lastPush = performance.now(); }
 }
@@ -698,16 +703,12 @@ function showShape(s) {
 }
 function onShapeInput() {
   $("padFields").classList.toggle("hidden", $("shape").value !== "pad");
-  clearTimeout(shapeTimer);
-  shapeTimer = setTimeout(pushShape, 300);
-}
-async function pushShape() {
-  shapeTimer = null;
-  const filterSettings = { shape: $("shape").value };
+  const t = target, filterSettings = { shape: $("shape").value };
   const w = parseFloat($("padW").value), h = parseFloat($("padH").value);
   if (w > 0) filterSettings.pad_width = w;
   if (h > 0) filterSettings.pad_height = h;
-  await pushSettings(filterSettings);
+  clearTimeout(shapeTimer);
+  shapeTimer = setTimeout(() => { shapeTimer = null; pushSettings(filterSettings, t); }, 300);
 }
 $("shape").onchange = onShapeInput;
 $("padW").oninput = onShapeInput;
@@ -772,8 +773,9 @@ function setLag(on, ms) {
   $("lagOn").checked = on;
   if (document.activeElement !== $("lagMs")) $("lagMs").value = Math.round(lag.ms);
   showLagBar();
+  const t = target, change = { lag_on: on, lag_ms: lag.ms };
   clearTimeout(lagTimer);
-  lagTimer = setTimeout(() => { lagTimer = null; pushSettings({ lag_on: on, lag_ms: lag.ms }); }, 120);
+  lagTimer = setTimeout(() => { lagTimer = null; pushSettings(change, t); }, 120);
 }
 const nudgeLag = (n) => setLag(true, (Math.round(lag.ms / lag.frameMs) + n) * lag.frameMs);
 $("lagOn").onchange = () => setLag($("lagOn").checked, lag.ms);
@@ -971,6 +973,7 @@ async function loadCorners(t) {
     obs.call("GetSourceFilterDefaultSettings", { filterKind: FILTER_KIND }),
   ]);
   defaultsCache = defaultFilterSettings;
+  if (target !== t) return; // another source was picked meanwhile
   const s = Object.assign({}, defaultFilterSettings, filterSettings);
   corners = KEYS.map((k, i) => (typeof s[k] === "number" ? s[k] : DEFAULTS[i]));
   showShape(s);
@@ -1170,7 +1173,7 @@ $("grabBtn").onclick = () => grab().catch((e) => setMsg(e.message, true));
    Polls the filtered source (what OBS actually outputs) so drags, rotate and
    mirror are visible immediately. One request in flight at a time. */
 const PREVIEW_INTERVAL = 100; // ms between frames (~10 fps)
-let grabbing = false, previewInflight = Promise.resolve(), previewTimer = null, previewFails = 0;
+let grabbing = false, previewInflight = Promise.resolve(), previewTimer = null, previewFails = 0, previewBusy = false;
 
 function schedulePreview(ms) { clearTimeout(previewTimer); previewTimer = setTimeout(previewTick, ms); }
 
@@ -1178,19 +1181,22 @@ function previewTick() {
   const on = $("previewOn").checked;
   $("previewPane").classList.toggle("hidden", !on);
   if (on && isIdle()) { showIdle("previewLabel", "Output"); schedulePreview(400); return; }
+  if (previewBusy) return; // the request in flight schedules the next one
   if (!on || !obs.connected || !target || grabbing || calRun || document.hidden) {
     $("previewLabel").classList.remove("live");
     schedulePreview(400);
     return;
   }
-  const t0 = performance.now();
+  const t0 = performance.now(), t = target;
   const pane = $("previewPane");
   const width = Math.max(64, Math.min(1280, Math.round(pane.clientWidth * (window.devicePixelRatio || 1))));
+  previewBusy = true;
   previewInflight = obs.call("GetSourceScreenshot",
-    { sourceName: target.source, imageFormat: "jpg", imageWidth: width, imageCompressionQuality: 80 })
+    { sourceName: t.source, imageFormat: "jpg", imageWidth: width, imageCompressionQuality: 80 })
     .then(({ imageData }) => {
-      if (!grabbing) $("preview").src = imageData;
       previewFails = 0;
+      if (target !== t) return; // of the source shown before
+      if (!grabbing) $("preview").src = imageData;
       $("previewLabel").textContent = "Output (live)";
       $("previewLabel").classList.add("live");
     })
@@ -1200,6 +1206,7 @@ function previewTick() {
       $("previewLabel").classList.remove("live");
     })
     .finally(() => {
+      previewBusy = false;
       const backoff = previewFails ? Math.min(3000, 250 * previewFails) : 0;
       schedulePreview(Math.max(0, PREVIEW_INTERVAL - (performance.now() - t0)) + backoff);
     });
@@ -1227,10 +1234,10 @@ async function afterConnect() {
         await sleep(200);
       }
     }
-    setStatus("connected", "ok");
   } catch (e) {
     setMsg(e.message, true);
   }
+  if (obs.connected) setStatus("connected", "ok"); // may still say that OBS is starting
 }
 
 const NOT_READY = 207; // obs-websocket while OBS is still loading scenes

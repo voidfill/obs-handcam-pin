@@ -65,6 +65,8 @@ struct picture {
 struct layer {
 	obs_source_t *source;
 	gs_effect_t *effect;
+	gs_eparam_t *p_image;
+	gs_eparam_t *p_multiplier;
 	_Atomic double delay_ms;
 
 	/* Graphics context only. pictures[0] is the oldest of `count`. */
@@ -133,6 +135,10 @@ static void *layer_create(obs_data_t *settings, obs_source_t *source)
 	obs_enter_graphics();
 	if (path)
 		l->effect = gs_effect_create_from_file(path, &errors);
+	if (l->effect) {
+		l->p_image = gs_effect_get_param_by_name(l->effect, "image");
+		l->p_multiplier = gs_effect_get_param_by_name(l->effect, "multiplier");
+	}
 	obs_leave_graphics();
 	if (!l->effect)
 		blog(LOG_ERROR, LOG_PREFIX "failed to load effect '%s': %s", path ? path : "(not found)",
@@ -210,8 +216,8 @@ static void draw(struct layer *l, gs_texture_t *tex, bool from_linear, bool to_l
 	gs_enable_framebuffer_srgb(false);
 	gs_blend_state_push();
 	gs_blend_function(GS_BLEND_ONE, GS_BLEND_ZERO);
-	gs_effect_set_texture(gs_effect_get_param_by_name(l->effect, "image"), tex);
-	gs_effect_set_float(gs_effect_get_param_by_name(l->effect, "multiplier"), multiplier);
+	gs_effect_set_texture(l->p_image, tex);
+	gs_effect_set_float(l->p_multiplier, multiplier);
 	while (gs_effect_loop(l->effect, technique))
 		gs_draw_sprite(tex, 0, l->w, l->h);
 	gs_blend_state_pop();
@@ -573,7 +579,7 @@ static void update_scene(obs_source_t *scene_source, struct list *used)
 
 	struct found cams = {0};
 	obs_sceneitem_t *lowest = NULL, *layer = NULL, *under_lowest = NULL, *previous = NULL;
-	bool anything_below = false;
+	bool anything_below = false, below = false; /* a picture under `lowest`; under this item */
 
 	for (size_t i = 0; i < items.count; i++) {
 		obs_sceneitem_t *item = items.items[i];
@@ -589,13 +595,15 @@ static void update_scene(obs_source_t *scene_source, struct list *used)
 			find_handcams(source, obs_sceneitem_visible(item), 0, &here);
 			if (here.ms > 0.0) {
 				cams.ms = fmax(cams.ms, here.ms);
-				cams.visible |= here.visible;
-				if (!lowest) {
+				/* A hidden handcam only counts while none can be seen. */
+				if (!lowest || (here.visible && !cams.visible)) {
 					lowest = item;
 					under_lowest = previous;
+					anything_below = below;
 				}
-			} else if (!lowest && (obs_source_get_output_flags(source) & OBS_SOURCE_VIDEO)) {
-				anything_below = true;
+				cams.visible |= here.visible;
+			} else if (obs_source_get_output_flags(source) & OBS_SOURCE_VIDEO) {
+				below = true;
 			}
 		}
 		previous = item;

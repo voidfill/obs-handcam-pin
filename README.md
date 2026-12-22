@@ -269,7 +269,7 @@ kept in the browser's local storage.
 
 You never set pixels. The output is the largest size with the chosen ratio that
 fits inside the camera frame, so no pixels are invented. A 1920×1080 camera gives
-1920×853 for a 90 × 40 cm pad and 1080×1080 for *Square*. The size only changes
+1920×852 for a 90 × 40 cm pad and 1080×1080 for *Square*. The size only changes
 when the shape or the camera resolution changes, never while you drag corners.
 
 The filter dialog also has Rotate 90°, Mirror and Reset buttons and sliders for fine
